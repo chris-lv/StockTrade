@@ -3,11 +3,13 @@ import { computed,ref,onMounted,onUnmounted,watch } from 'vue'
 import {
   LayoutDashboard,ChartCandlestick,Star,ScanSearch,BookOpenText,Bell,Settings2,Search,RefreshCw,ArrowRight,
   Plus,X,ChevronRight,CheckCheck,Clock3,Wallet,ChartNoAxesCombined,Radio,SlidersHorizontal,FileClock,
-  Sparkles,Pencil,CheckCircle2,Info,Archive,Cloud,HardDrive,ChevronDown,Check
+  Sparkles,Pencil,CheckCircle2,Info,Archive,Cloud,HardDrive,ChevronDown,Check,Microscope,FlaskConical
 } from 'lucide-vue-next'
 import PriceChart from './PriceChart.vue'
 import Settings from './Settings.vue'
 import Screen from './Screen.vue'
+import Research from './Research.vue'
+import Review from './Review.vue'
 import {
   state as st, send, setupBridge, chart, labels, notice, toast, selected, working, fmt, signed,
   price, pct, amount, tone, stamp, dateText, delta, type Watched,
@@ -16,7 +18,8 @@ import {
 const pages=[
   {id:'home',name:'市场总览',icon:LayoutDashboard},{id:'quote',name:'行情详情',icon:ChartCandlestick},
   {id:'watch',name:'自选与持仓',icon:Star},{id:'screen',name:'条件选股',icon:ScanSearch},
-  {id:'reports',name:'研究简报',icon:BookOpenText},{id:'alerts',name:'提醒中心',icon:Bell},
+  {id:'research',name:'智能研究',icon:Microscope},{id:'reports',name:'研究简报',icon:BookOpenText},
+  {id:'review',name:'策略验证',icon:FlaskConical},{id:'alerts',name:'提醒中心',icon:Bell},
   {id:'settings',name:'偏好设置',icon:Settings2}
 ]
 const page=ref('home')
@@ -146,12 +149,14 @@ function groupKey(e:KeyboardEvent){
     expanded.value=false
   }
 }
-const names={local:'本地摘要',deepseek:'DeepSeek',openai:'OpenAI'}
+const names=computed(()=>st.value?.providers||{})
+const target=ref('')
 const pending=computed(()=>st.value?.busy.some(k=>k==='manual'||k.startsWith('ai.')))
 const qday=computed(()=>st.value?.at.slice(0,10))
 const isIndex=computed(()=>!!labels[chart.value?.code||''])
 const homeDone=(id:string)=>done.value.has(qday.value+':'+id)
-function nav(id:string){
+function nav(id:string,code=''){
+  target.value=code
   page.value=id
   if(scroll.value)scroll.value.scrollTop=0
   if(id==='home'&&!st.value?.indices.includes(chart.value?.code||''))send('chart',{code:'000001.SH'})
@@ -214,7 +219,7 @@ onUnmounted(()=>window.removeEventListener('keydown',key))
     <div class="brand"><div class="logo"><ChartCandlestick :size="23" :stroke-width="2.3"/></div>StockTrade</div>
     <nav>
       <template v-for="(p,i) in pages" :key="p.id">
-        <small v-if="i===0||i===3||i===6">{{i===0?'我的市场':i===3?'研究工具':'系统'}}</small>
+        <small v-if="i===0||i===3||i===7">{{i===0?'我的市场':i===3?'研究工具':'系统'}}</small>
         <button :class="{current:p.id===page}" @click="nav(p.id)">
           <component :is="p.icon" :size="18"/>{{p.name}}<em v-if="p.id==='alerts'&&unread">{{unread}}</em>
         </button>
@@ -237,7 +242,7 @@ onUnmounted(()=>window.removeEventListener('keydown',key))
         <button class="primary" @click="compose()"><Sparkles :size="16"/>生成简报</button>
       </div>
     </header>
-    <div class="content">
+    <div class="content" :key="page">
       <div class="tip warn" v-if="st.warning||st.phase==='日历待更新'"><Info :size="16"/>{{st.warning||'当前年份的交易日历尚未更新，自动任务暂停。请在偏好设置中更新。'}}</div>
 
       <template v-if="page==='home'">
@@ -326,7 +331,10 @@ onUnmounted(()=>window.removeEventListener('keydown',key))
       <template v-if="page==='quote'">
         <div class="between">
           <div class="row"><button class="plain" @click="nav('home')">市场总览</button><ChevronRight :size="14"/>{{chart?.code}}</div>
-          <button v-if="!isIndex" class="primary" :disabled="!selected" @click="editor(focusWatch)"><Star :size="15"/>{{focusWatch?'编辑持仓与提醒':'加入自选'}}</button>
+          <div v-if="!isIndex" class="row">
+            <button class="soft" :disabled="!chart" @click="nav('research',chart?.code)"><Microscope :size="16"/>个股诊断</button>
+            <button class="primary" :disabled="!selected" @click="editor(focusWatch)"><Star :size="15"/>{{focusWatch?'编辑持仓与提醒':'加入自选'}}</button>
+          </div>
         </div>
         <div class="dashboard detail"><PriceChart/>
           <article class="panel stack">
@@ -437,7 +445,9 @@ onUnmounted(()=>window.removeEventListener('keydown',key))
         </article>
       </template>
       <Screen v-if="page==='screen'" @inspect="inspect"/>
-      <Settings v-if="page==='settings'"/>
+      <Research v-if="page==='research'" :initial="target" @inspect="inspect" @navigate="nav"/>
+      <Review v-if="page==='review'" :initial="target" @navigate="nav"/>
+      <Settings v-if="page==='settings'" :initial="target"/>
 
       <template v-if="page==='reports'">
         <div class="between">
@@ -632,13 +642,13 @@ onUnmounted(()=>window.removeEventListener('keydown',key))
           <option v-for="s in scheduled" :key="s.id" :value="s.id">{{s.name}} · {{s.time}}</option></select></label>
         <div class="tip">按当前报价与操作计划参数生成，不占用定时次数。{{st.watch.length}} 只自选，{{positions.length}} 只持仓。</div>
         <div class="between">
-          <div><h3 class="row"><Cloud :size="16"/>附加云端 AI 解读</h3><p>{{st.config.provider==='local'?'请先在偏好设置的 AI 服务中配置。':names[st.config.provider]+' · 可能产生 API 费用'}}</p></div>
-          <input type="checkbox" role="switch" :disabled="st.config.provider==='local'" v-model="cloud" aria-label="附加云端 AI 解读"/>
+          <div><h3 class="row"><Cloud :size="16"/>附加 AI 解读</h3><p>{{st.config.provider==='local'?'请先在偏好设置的 AI 服务中配置。':names[st.config.provider]+' · '+st.config.models[st.config.provider]+(st.config.provider==='ollama'?' · 本机端口':' · 可能产生 API 费用')}}</p></div>
+          <input type="checkbox" role="switch" :disabled="st.config.provider==='local'" v-model="cloud" aria-label="附加 AI 解读"/>
         </div>
         <template v-if="cloud">
           <p>{{selectedSlot?.prompt}}</p>
           <label>追加研究问题（可选）<textarea v-model.trim="question" maxlength="500" rows="3" placeholder="例如，哪些信号需要下午再次核实？"></textarea></label>
-          <p class="small">将发送指数、公开行业 ETF 对比、报告要求、问题{{st.config.shareWatch?'、自选报价':''}}{{st.config.sharePositions?'、持仓盈亏与风险':''}}。请勿输入密钥或个人身份信息。</p>
+          <p class="small">将发送指数、公开行业 ETF 对比、报告要求、问题{{st.config.trackBrief?'、公开追踪样本':''}}{{st.config.shareWatch?'、自选报价':''}}{{st.config.sharePositions?'、持仓盈亏与风险':''}}。请勿输入密钥或个人身份信息。</p>
         </template>
         <div class="end"><button type="button" class="plain" @click="modal=''">取消</button><button class="primary" type="submit" :disabled="pending"><Sparkles :size="16"/>{{pending?'生成中…':cloud?'调用 '+names[st.config.provider]:'生成本地简报'}}</button></div>
       </form>

@@ -369,8 +369,10 @@ def bao_request(kind, at, calendar):
                     continue
                 if not 0 < low <= close <= high or amount <= 0:
                     continue
+                # 估值缺项时仍保留量价数据，旧日线缓存也可继续使用。
                 records.append(dict(code=code, name=names[row["code"]], price=scale(row["close"]),
-                    pct=pct, amount=round(amount), turnover=turn, high=high, low=low))
+                    pct=pct, amount=round(amount), turnover=turn, high=high, low=low,
+                    pe=optional_number(row.get("peTTM")), pb=optional_number(row.get("pbMRQ"))))
             except (ValueError, TypeError):
                 continue
         if len(records) < 1000:

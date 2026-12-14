@@ -1,4 +1,5 @@
 import { ref, shallowRef, computed } from 'vue'
+import { receiveLab } from './lab'
 
 export type Quote = {
   code:string, name:string, price:number, prev:number, pct:number|null, open:number|null,
@@ -47,8 +48,9 @@ export type Setting = {
   auto:boolean, interval:number, notify:boolean, schedule:boolean, grace:number,
   startCheck:boolean, closeCheck:boolean, autoCalendar:boolean, dailyBackup:boolean, cooldown:number,
   plan:{risk:number,single:number,total:number,stop:number,gain:number,commission:number,minimum:number},
-  provider:'local'|'openai'|'deepseek', models:{deepseek:string,openai:string},
-  shareWatch:boolean, sharePositions:boolean, cloudSchedule:boolean,
+  provider:string, models:Record<string,string>,
+  profiles:Record<string,{research:string,schedule:string,limit:number,timeout:number,temperature:number|null,workspace:string}>,
+  shareWatch:boolean, sharePositions:boolean, cloudSchedule:boolean, trackBrief:boolean,
   slots:ScheduleSlot[]
 }
 export type State = {
@@ -59,7 +61,7 @@ export type State = {
   watch:Watched[], groups:string[], funds:Funds|null, movements:Movement[],
   busy:string[], reports:Report[], warning:string, tray:boolean, calendarEnd:string,
   alerts:{id:number,code:string,time:string,text:string,seen:number}[],
-  keyStatus:Record<string,string>, location:string
+  providers:Record<string,string>,keyStatus:Record<string,string>, location:string
 }
 export type Pool = {
   kind:'screen'|'liquid', day:string, rows:Quote[], source:string, fetched:string,
@@ -105,6 +107,7 @@ export function setupBridge(receive:(name:string)=>void) {
       if(!config.value) config.value=structuredClone(data.config)
     })
     bridge.result.connect((name,raw)=>{
+      receiveLab(name,raw)
       if(name==='chart')chart.value=JSON.parse(raw)
       if(name==='pool')pool.value=JSON.parse(raw)
       if(name==='movementPreview')movementPreview.value=JSON.parse(raw)

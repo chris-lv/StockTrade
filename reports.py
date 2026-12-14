@@ -13,9 +13,62 @@ PRESETS = (
     ("afternoon", "午后观察", "14:00", "检查午后强弱和持仓风险，列出尾盘观察条件。"),
     ("close", "盘后复盘", "15:10", "汇总收盘表现、风险和下一交易日观察重点，区分收盘价格与盘后数据。"),
 )
-PROVIDERS = {"deepseek":"DeepSeek", "openai":"OpenAI"}
+PROVIDERS = {"deepseek":"DeepSeek", "openai":"OpenAI", "qwen":"阿里云百炼",
+             "glm":"智谱 GLM", "silicon":"硅基流动", "ollama":"Ollama"}
+MODELS = dict(deepseek="deepseek-flash", openai="gpt-5-mini", qwen="qwen-plus",
+              glm="glm-4.5-flash", silicon="Qwen/Qwen2.5-72B-Instruct", ollama="qwen3:8b")
+ENDPOINTS = dict(deepseek="https://api.deepseek.com/chat/completions",
+                 openai="https://api.openai.com/v1/responses",
+                 qwen="https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+                 glm="https://open.bigmodel.cn/api/paas/v4/chat/completions",
+                 silicon="https://api.siliconflow.cn/v1/chat/completions",
+                 ollama="http://127.0.0.1:11434/api/chat")
+
+
+def profile(provider):
+    return dict(research="", schedule="", limit=1200 if provider=="deepseek" else 2400,
+                timeout=120 if provider=="ollama" else 60, temperature=None, workspace="")
+
+
+def model_for(cfg, use):
+    vendor = cfg["provider"]
+    return cfg["profiles"][vendor].get(use) or cfg["models"][vendor]
+
+
+def model_id(value, optional=False):
+    name = value.strip() if isinstance(value,str) else ""
+    if not name and optional:
+        return ""
+    if (not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}",name)
+            or re.search(r"sk-|://|\.\.",name,re.I)):
+        raise ValueError("请核对模型标识，密钥请在专用弹窗配置")
+    return name
+
+
+def checked_profile(provider, source):
+    p = profile(provider)
+    for key in ("research","schedule"):
+        p[key] = model_id(source.get(key,""),True)
+    for key,lo,hi in (("limit",256,32768),("timeout",10,300)):
+        val = source.get(key,p[key])
+        if type(val) is not int or not lo<=val<=hi:
+            raise ValueError("请检查模型输出上限或超时时间")
+        p[key] = val
+    val = source.get("temperature")
+    if provider!="openai" and val not in (None,""):
+        if type(val) not in (float,int) or not 0<=val<=1:
+            raise ValueError("请将采样温度设为 0 至 1，或留空")
+        p["temperature"] = val
+    if provider=="qwen" and source.get("workspace"):
+        workspace = source["workspace"].strip().lower()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,61}[a-z0-9]",workspace) or "sk-" in workspace:
+            raise ValueError("请填写百炼北京地域的业务空间 ID，勿输入密钥或网址")
+        p["workspace"] = workspace
+    return p
+
+
 PLAN = dict(risk=0.5, single=20, total=70, stop=3, gain=6, commission=3, minimum=5)
-OPTIONS = dict(startCheck=True,closeCheck=True,autoCalendar=True,dailyBackup=False,cooldown=15)
+OPTIONS = dict(startCheck=True,closeCheck=True,autoCalendar=True,dailyBackup=False,cooldown=15,trackBrief=False)
 MANUAL = dict(id="manual",kind="custom",name="即时简报",time="",enabled=False,limit=150,
               prompt="结合当前市场阶段，概括指数、自选与持仓风险，列出下一步需要核对的条件。")
 KINDS = {k:n for k,n,_,_ in PRESETS} | {"custom":"综合观察"}
@@ -31,6 +84,9 @@ def configured(saved):
     cfg = defaults()
     cfg.update({k:saved[k] for k in cfg if k in saved})
     cfg["plan"] = {**PLAN, **saved.get("plan",{})}
+    # 按服务商合并，旧版本的模型名称与定时开关不被新增默认值覆盖。
+    cfg["models"] = {k:saved.get("models",{}).get(k,v) for k,v in MODELS.items()}
+    cfg["profiles"] = {k:checked_profile(k,saved.get("profiles",{}).get(k,{})) for k in PROVIDERS}
     # 旧版以来源名加 Open 标记盘前已被接管。仅迁移旧时段的实际启停状态，丢弃已退役的配置。
     skip_open = any(k not in cfg and k.endswith("Open") and v is True for k,v in saved.items())
     slots = []
@@ -47,7 +103,7 @@ def configured(saved):
 
 def defaults():
     return dict(**OPTIONS, auto=False, interval=15, notify=True, schedule=False, grace=10, plan=PLAN.copy(),
-                provider="local", models={"deepseek":"deepseek-flash","openai":"gpt-5-mini"},
+                provider="local", models=MODELS.copy(), profiles={k:profile(k) for k in PROVIDERS},
                 shareWatch=False, sharePositions=False, cloudSchedule=False,
                 slots=presets())
 
@@ -80,10 +136,8 @@ def validate(user):
         raise ValueError("请选择可用的模型服务")
     cfg["provider"] = user["provider"]
     for provider in PROVIDERS:
-        model = str(user["models"][provider]).strip()
-        if not re.fullmatch(r"[a-zA-Z0-9._:-]{1,96}",model) or model.startswith("sk-"):
-            raise ValueError("请核对模型标识，密钥请在专用弹窗配置")
-        cfg["models"][provider] = model
+        cfg["models"][provider] = model_id(user["models"].get(provider,MODELS[provider]))
+        cfg["profiles"][provider] = checked_profile(provider,user.get("profiles",{}).get(provider,{}))
     if not isinstance(user.get("slots"),list):
         raise ValueError("请检查定时简报列表")
     cfg["slots"] = []
@@ -637,7 +691,7 @@ class Keys:
         return backend
 
     def save(self, vendor, token, persist):
-        if vendor not in PROVIDERS or not re.fullmatch(r"[\x21-\x7e]{10,512}",token):
+        if vendor not in PROVIDERS or vendor=="ollama" or not re.fullmatch(r"[\x21-\x7e]{10,512}",token):
             raise ValueError("请检查 API Key 格式")
         with self.lock:
             if persist:
@@ -649,24 +703,36 @@ class Keys:
             return self.session.get(vendor) or self.native().get_password("StockTrade.AI",vendor)
 
 
-def generate(provider, model, messages, keys):
+def generate(provider, model, messages, keys, options=None):
     if provider not in PROVIDERS:
-        raise ValueError("未选择云端服务")
-    token = keys.get(provider)
-    if not token:
-        raise ValueError("请在设置中配置对应的 API Key")
+        raise ValueError("未选择模型服务")
+    model = model_id(model)
+    cfg = checked_profile(provider,options or {})
+    address = ENDPOINTS[provider]
+    if provider=="qwen" and cfg["workspace"]:
+        address = f'https://{cfg["workspace"]}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions'
+    headers = {}
+    token = None
+    if provider!="ollama":
+        token = keys.get(provider)
+        if not token:
+            raise ValueError("请在设置中配置对应的 API Key")
+        headers["Authorization"] = "Bearer "+token
     system, prompt = messages
-    if provider == "deepseek":
-        address = "https://api.deepseek.com/chat/completions"
-        body = dict(model=model, stream=False, max_tokens=1200, thinking={"type":"disabled"},
-                    messages=[dict(role="system",content=system),dict(role="user",content=prompt)])
+    chat = [dict(role="system",content=system),dict(role="user",content=prompt)]
+    sampling = {} if cfg["temperature"] is None else dict(temperature=cfg["temperature"])
+    if provider=="openai":
+        body = dict(model=model, instructions=system, input=prompt, store=False, max_output_tokens=cfg["limit"])
+    elif provider=="ollama":
+        body = dict(model=model, stream=False, messages=chat, options=dict(num_predict=cfg["limit"],**sampling))
     else:
-        address = "https://api.openai.com/v1/responses"
-        body = dict(model=model, instructions=system, input=prompt, store=False, max_output_tokens=2400)
-    # 密钥只发送到固定的官方 HTTPS 地址，禁止重定向或自动重试付费请求。
+        body = dict(model=model, stream=False, max_tokens=cfg["limit"], messages=chat, **sampling)
+        if provider=="deepseek":
+            body["thinking"] = {"type":"disabled"}
+    # 本机回环地址始终无密钥，云端仅允许预设官方域名。禁用重定向和计费重试。
     try:
-        r = httpx.post(address, json=body, headers={"Authorization":"Bearer "+token},
-                       timeout=httpx.Timeout(60,connect=8), trust_env=False, follow_redirects=False)
+        r = httpx.post(address, json=body, headers=headers, timeout=httpx.Timeout(cfg["timeout"],connect=8),
+                       trust_env=False, follow_redirects=False)
         r.raise_for_status()
     except httpx.HTTPStatusError as exc:
         raise ValueError(f"模型服务返回 HTTP {exc.response.status_code}，请检查密钥、模型权限与额度") from None
@@ -674,13 +740,17 @@ def generate(provider, model, messages, keys):
         raise ValueError("模型连接失败或超时，本次不自动重试") from None
     try:
         obj = r.json()
-        if provider == "deepseek":
-            content = obj["choices"][0]["message"]["content"]
-        else:
+        if provider=="openai":
             content = "\n".join(item["text"] for msg in obj["output"] if msg.get("type") == "message"
                                 for item in msg["content"] if item.get("type") == "output_text")
+        elif provider=="ollama":
+            content = obj["message"]["content"]
+        else:
+            content = obj["choices"][0]["message"]["content"]
         if not isinstance(content,str) or not content.strip():
             raise ValueError
-        return content.strip()[:5000]
-    except (LookupError, TypeError, ValueError):
+        if token:
+            content = content.replace(token,"[已隐藏]")
+        return content.strip()[:16000]
+    except (AttributeError, LookupError, TypeError, ValueError):
         raise ValueError("模型未返回可用正文，本次不自动重试") from None
