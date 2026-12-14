@@ -1,0 +1,184 @@
+import { ref, shallowRef, computed } from 'vue'
+
+export type Quote = {
+  code:string, name:string, price:number, prev:number, pct:number|null, open:number|null,
+  high:number|null, low:number|null, amount:number|null, turnover:number|null,
+  time:string, received:string, quality:string, source:string, traded:boolean, industry?:string, standard?:string
+}
+export type Watched = {
+  code:string, name:string, shares:number, cost:number, above:number|null, below:number|null,
+  loss:number|null, groupname:string, sellable:number, manualFree:boolean
+}
+export type Funds = { principal:number, available:number, updated:string } & (
+  {mode:'auto', other:number} | {mode:'manual', assets:number, market:number}
+)
+export type FundsDraft = {
+  mode:Funds['mode'], principal:string, available:string, other:string, assets:string, market:string
+}
+export const operations={in:'资金转入',out:'资金转出',buy:'补仓',sell:'减仓'}
+export type Movement={
+  kind:keyof typeof operations, day:string, time:string, cash:number, available:number,
+  principal:number, assets:number|null, code?:string, name?:string, quantity?:number,
+  price?:number, fees?:number, before?:number, shares?:number, cost?:number, realized?:number
+}
+export const movementPreview=ref<{seq:number,item?:Movement,error?:string}>()
+export type ChartData = {
+  code:string, mode:string, time:string, rows: [string,number,number,number,number,number][]
+}
+type PlanItem = {
+  code:string,name:string,unit:string,price:number,qty:number,side:'buy'|'hold',low?:number,high?:number,
+  stop:number,gain:number,trim?:number,reason:string,budget?:number,risk?:number
+}
+type Study = {
+  id:number,created:string,title:string,day:string,start:string,end:string,decision:string,
+  poolDay:string,settings:Setting['plan'],items:PlanItem[]
+}
+type LiveStudy = Omit<Study,'items'> & {
+  items:(PlanItem & {status:string,ignored:boolean,signal:boolean,available?:number,exitLimit?:number})[]
+}
+export type Report = {
+  id:number, task_key:string|null, title:string, created:string, local_text:string, context:string,
+  analysis:string, source:string, status:string, note:string, study:Study|null
+}
+export type Setting = {
+  auto:boolean, interval:number, notify:boolean, schedule:boolean, grace:number,
+  startCheck:boolean, closeCheck:boolean, autoCalendar:boolean, dailyBackup:boolean, cooldown:number,
+  dotOpen:boolean, plan:{risk:number,single:number,total:number,stop:number,gain:number,commission:number,minimum:number},
+  provider:'local'|'openai'|'deepseek', models:{deepseek:string,openai:string},
+  shareWatch:boolean, sharePositions:boolean, cloudSchedule:boolean,
+  slots:{id:string,name:string,time:string,enabled:boolean,prompt:string,limit:number}[]
+}
+export type State = {
+  version:string, study:LiveStudy|null, calendarNeed:boolean, lastBackup:string,
+  poolDay:string, poolTarget:string|null, syncNote:string,
+  at:string, phase:string, config:Setting, indices:string[], quotes:Record<string,Quote>,
+  watch:Watched[], groups:string[], funds:Funds|null, movements:Movement[],
+  busy:string[], reports:Report[], warning:string, tray:boolean, calendarEnd:string,
+  alerts:{id:number,code:string,time:string,text:string,seen:number}[],
+  keyStatus:Record<string,string>, location:string
+}
+export type Pool = {
+  kind:'screen'|'liquid', day:string, rows:Quote[], source:string, fetched:string,
+  requested?:number,reference?:string,industryDay?:string,
+  industries:{standard:string,name:string,pct:number,count:number,up:number}[]
+}
+type Bridge = {
+  command:(name:string,data:string)=>void,
+  state:{connect:(f:(raw:string)=>void)=>void},
+  result:{connect:(f:(name:string,raw:string)=>void)=>void},
+  notice:{connect:(f:(message:string,kind:string)=>void)=>void}
+}
+declare const qt:{webChannelTransport:unknown}
+declare const QWebChannel: new(transport:unknown, cb:(channel:{objects:{desk:Bridge}})=>void)=>unknown
+
+export const state = shallowRef<State>()
+export const chart = shallowRef<ChartData>()
+export const pool = shallowRef<Pool>()
+export const notice = ref({message:'', kind:''})
+export const config = ref<Setting>()
+export const working = (name:string) => !!state.value?.busy.includes(name)
+export const selected = computed(() => state.value?.quotes[chart.value?.code || '000001.SH'])
+let bridge:Bridge
+let timeout:number
+export function toast(message:string,kind='info'){
+  notice.value={message,kind}
+  clearTimeout(timeout)
+  timeout=window.setTimeout(()=>notice.value.message='',5200)
+}
+export function send(name:string,data:unknown={}){
+  bridge?.command(name,JSON.stringify(data))
+}
+export function setupBridge(receive:(name:string)=>void) {
+  if(typeof qt==='undefined' || typeof QWebChannel==='undefined'){
+    toast('请从 StockTrade 桌面应用打开，当前页面未连接本机数据。','error')
+    return
+  }
+  new QWebChannel(qt.webChannelTransport,channel=>{
+    bridge=channel.objects.desk
+    bridge.state.connect(raw=>{
+      const data:State=JSON.parse(raw)
+      state.value=data
+      if(!config.value) config.value=structuredClone(data.config)
+    })
+    bridge.result.connect((name,raw)=>{
+      if(name==='chart')chart.value=JSON.parse(raw)
+      if(name==='pool')pool.value=JSON.parse(raw)
+      if(name==='movementPreview')movementPreview.value=JSON.parse(raw)
+      if(name==='savedConfig')config.value=JSON.parse(raw)
+      receive(name)
+    })
+    bridge.notice.connect(toast)
+    send('init')
+  })
+}
+export const fmt=(value?:number|null,digits=2)=>{
+  if(value==null || !Number.isFinite(value))return '—'
+  return value.toLocaleString('zh-CN',{minimumFractionDigits:digits,maximumFractionDigits:digits})
+}
+export const price=(v?:number|null)=>v==null?'—':fmt(v/10000,v%10?4:v%100?3:2)
+export const delta=(q:Quote)=>!q.prev?'—':(q.price>q.prev?'+':'')+price(q.price-q.prev)
+export const signed=(n?:number|null)=> n==null?'—': (n>0?'+':'')+fmt(n)
+export const pct=(n?:number|null)=>n==null?'—':signed(n)+'%'
+export const amount=(n?:number|null)=>n==null?'—':(n>=1e8?fmt(n/1e8)+' 亿':fmt(n/10000)+' 万')
+export const tone=(n?:number|null)=>!n?'neutral':n>0?'up':'down'
+export const money=(cents?:number|null)=>cents==null?'—':fmt(cents/100)
+export const signedMoney=(cents?:number|null)=>cents==null?'—':signed(cents/100)
+export const ratio=(n?:number|null)=>n==null?'—':fmt(n)+'%'
+
+// 行情和单位成本用万分之一元，先按全部份额汇总，再四舍五入到分。
+function toCents(n:bigint){
+  return Number(n<0n?-((-n+50n)/100n):(n+50n)/100n)
+}
+export function holdings(rows:Watched[], quotes:Record<string,Quote>){
+  let value=0n,cost=0n,missing=0,reference=0
+  for(const w of rows){
+    const q=quotes[w.code]
+    if(!q||q.price<=0||!Number.isSafeInteger(q.price)||q.quality==='时间异常'){
+      missing++
+      continue
+    }
+    if(!['有效','收盘','午收'].includes(q.quality)) reference++
+    value+=BigInt(w.shares)*BigInt(q.price)
+    cost+=BigInt(w.shares)*BigInt(w.cost)
+  }
+  // 有缺失时，避免把局部市值当成全账户估值。
+  return {missing,reference, market:missing?null:toCents(value), pnl:missing?null:toCents(value-cost)}
+}
+export function overview(f:Funds|null, estimate:number|null){
+  const market=f?.mode==='manual'?f.market:estimate
+  const assets=f?.mode==='manual'?f.assets:
+    f && market!=null ? market+f.available+f.other : null
+  const other=f?.mode==='manual'?f.assets-f.market-f.available:f?.other
+  const profit=f && assets!=null ? assets-f.principal:null
+  return {market,assets,other,profit,weight:assets&&market!=null?market/assets*100:null,
+    returns:f&&f.principal>0&&profit!=null?profit/f.principal*100:null}
+}
+export function editFunds(f:Funds|null,estimate:number|null):FundsDraft{
+  const current=overview(f,estimate)
+  const field=(v?:number|null)=>v==null?'':(v/100).toFixed(2)
+  return {mode:f?.mode||'auto',principal:field(f?.principal),available:field(f?.available),
+    other:field(current.other??0), assets:field(current.assets),market:field(current.market)}
+}
+export function previewFunds(raw:FundsDraft){
+  const cents=(s:string)=>{
+    if(!/^[0-9]{1,12}(?:\.[0-9]{1,2})?$/.test(s.trim()))return null
+    const [whole,decimal='']=s.trim().split('.')
+    return Number(whole)*100+Number(decimal.padEnd(2,'0'))
+  }
+  const absolute=cents(raw.principal.replace(/^-/,''))
+  const principal=absolute==null?null:absolute*(raw.principal.startsWith('-')?-1:1),available=cents(raw.available)
+  const other=cents(raw.other),assets=cents(raw.assets),market=cents(raw.market)
+  if(principal==null||available==null)return null
+  const common={principal,available,updated:''}
+  if(raw.mode==='auto')return other==null?null:{...common,mode:'auto' as const,other}
+  return assets==null||market==null?null:{...common,mode:'manual' as const,assets,market}
+}
+export const stamp=(v?:string)=>v?v.slice(5,19).replace('T',' '):'—'
+export const dateText=(v:string)=>{
+  const d=new Date(v.slice(0,10)+'T00:00:00Z')
+  return v.slice(0,4)+' 年 '+Number(v.slice(5,7))+' 月 '+Number(v.slice(8,10))+' 日　星期'+'日一二三四五六'[d.getUTCDay()]
+}
+export const labels: Record<string,string> = {
+  '000001.SH':'上证指数','399001.SZ':'深证成指','399006.SZ':'创业板指','899050.BJ':'北证50',
+  '000300.SH':'沪深300','000688.SH':'科创50','000016.SH':'上证50','000905.SH':'中证500'
+}
