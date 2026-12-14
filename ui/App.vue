@@ -23,7 +23,10 @@ const page=ref('home')
 const title=computed(()=>pages.find(p=>p.id===page.value)?.name)
 const scroll=ref<HTMLElement>(),searchInput=ref<HTMLInputElement>()
 const modal=ref(''), search=ref(''), group=ref(''), onlyPositions=ref(false)
-const slot=ref('close'),cloud=ref(false),question=ref(''),rid=ref<number>()
+const slot=ref('manual'),cloud=ref(false),question=ref(''),rid=ref<number>()
+const scheduled=computed(()=>st.value?.config.slots||[])
+const enabledCount=computed(()=>scheduled.value.filter(s=>s.enabled).length)
+const selectedSlot=computed(()=>scheduled.value.find(s=>s.id===slot.value)||st.value?.manual)
 const q=computed(()=>st.value!.quotes)
 const done=computed(()=>new Set(st.value?.reports.map(r=>r.task_key).filter(Boolean)))
 const unread=computed(()=>st.value?.alerts.filter(a=>!a.seen).length||0)
@@ -181,7 +184,10 @@ function editor(w?:Watched){
 }
 function compose(id?:string){
   const time=st.value!.at.slice(11,16)
-  slot.value=id||(time<'09:30'?'open':time<'11:30'?'morning':time<'13:00'?'midday':time<'15:00'?'afternoon':'close')
+  const kind=time<'09:30'?'open':time<'11:30'?'morning':time<'13:00'?'midday':time<'15:00'?'afternoon':'close'
+  // 定时列表可以为空，即时简报始终可用。
+  const matching=scheduled.value.filter(s=>s.kind===kind)
+  slot.value=id||matching.find(s=>s.time>=time)?.id||matching.at(-1)?.id||st.value!.manual.id
   question.value='';cloud.value=false;modal.value='report'
 }
 function generate(){
@@ -281,12 +287,17 @@ onUnmounted(()=>window.removeEventListener('keydown',key))
           <PriceChart/>
           <article class="panel timeline">
             <div class="between"><h2 class="row"><Clock3 :size="17"/>交易日简报</h2><button class="icon" @click="nav('settings')" title="定时设置"><SlidersHorizontal :size="17"/></button></div>
-            <p class="small muted">{{st.config.schedule?'自动生成已开启':'自动生成未开启'}} · 北京时间</p>
-            <div class="slots">
-              <button v-for="s in st.config.slots" :key="s.id" @click="compose(s.id)">
-                <span class="time">{{s.id==='open'&&st.config.dotOpen?'09:15':s.time}}</span><i :class="{enabled:s.enabled&&st.config.schedule,done:homeDone(s.id)}"></i>
-                <b>{{s.name}}</b><span v-if="s.id==='open'&&st.config.dotOpen" class="tiny">Dot 推送</span><span class="tiny" v-else-if="homeDone(s.id)">已生成</span><ChevronRight v-else :size="14"/>
+            <p class="small muted">{{st.config.schedule?'已启用 '+enabledCount+' 个时段':'自动生成未开启'}} · 北京时间</p>
+            <div class="slots" v-if="scheduled.length">
+              <button v-for="s in scheduled" :key="s.id" @click="compose(s.id)" :title="'手动生成 · '+s.name">
+                <span class="time">{{s.time}}</span><i :class="{enabled:s.enabled&&st.config.schedule,done:homeDone(s.id)}"></i>
+                <b>{{s.name}}</b><span class="tiny" v-if="homeDone(s.id)">已生成</span>
+                <span class="tiny" v-else-if="!s.enabled">已停用</span><ChevronRight v-else :size="14"/>
               </button>
+            </div>
+            <div class="empty" v-else>
+              <p>暂无定时时段，仍可手动生成简报。</p>
+              <button class="secondary" @click="nav('settings')"><Plus :size="15"/>设置定时简报</button>
             </div>
             <button class="soft" @click="nav('reports')"><BookOpenText :size="16"/>查看简报记录 <ArrowRight :size="15"/></button>
           </article>
@@ -497,7 +508,7 @@ onUnmounted(()=>window.removeEventListener('keydown',key))
         <button class="soft" @click="modal='';searchInput?.focus()">搜索代码添加标的</button>
       </template>
       <template v-else-if="modal==='summary'">
-        <p>默认只显示数量统计。按需选择字段，检查内容后手动复制。不会自动发送到 Dot 或 AI。</p>
+        <p>默认只显示数量统计。按需选择字段，检查内容后手动复制。摘要仅在本机预览。</p>
         <div class="row wrap">
           <label class="row"><input type="checkbox" v-model="include.codes"/>代码</label>
           <label class="row"><input type="checkbox" v-model="include.shares"/>持仓与可卖</label>
@@ -617,14 +628,15 @@ onUnmounted(()=>window.removeEventListener('keydown',key))
         <div class="end"><button class="secondary" @click="modal='watch'">取消</button><button class="primary" @click="send('archive',{code:edit.code});modal=''">移出自选</button></div>
       </template>
       <form v-else class="stack" @submit.prevent="generate">
-        <label>简报类型<select v-model="slot"><option v-for="s in st.config.slots" :key="s.id" :value="s.id">{{s.name}} · {{s.time}}</option></select></label>
-        <div class="tip">本机按当前报价与操作计划参数生成，不回放过去时点。{{st.watch.length}} 只自选，{{positions.length}} 只持仓。{{st.config.dotOpen&&slot==='open'?'不会触发 Dot 推送。':''}}</div>
+        <label>简报类型<select v-model="slot"><option :value="st.manual.id">{{st.manual.name}}</option>
+          <option v-for="s in scheduled" :key="s.id" :value="s.id">{{s.name}} · {{s.time}}</option></select></label>
+        <div class="tip">按当前报价与操作计划参数生成，不占用定时次数。{{st.watch.length}} 只自选，{{positions.length}} 只持仓。</div>
         <div class="between">
           <div><h3 class="row"><Cloud :size="16"/>附加云端 AI 解读</h3><p>{{st.config.provider==='local'?'请先在偏好设置的 AI 服务中配置。':names[st.config.provider]+' · 可能产生 API 费用'}}</p></div>
           <input type="checkbox" role="switch" :disabled="st.config.provider==='local'" v-model="cloud" aria-label="附加云端 AI 解读"/>
         </div>
         <template v-if="cloud">
-          <p>{{st.config.slots.find(s=>s.id===slot)?.prompt}}</p>
+          <p>{{selectedSlot?.prompt}}</p>
           <label>追加研究问题（可选）<textarea v-model.trim="question" maxlength="500" rows="3" placeholder="例如，哪些信号需要下午再次核实？"></textarea></label>
           <p class="small">将发送指数、公开行业 ETF 对比、报告要求、问题{{st.config.shareWatch?'、自选报价':''}}{{st.config.sharePositions?'、持仓盈亏与风险':''}}。请勿输入密钥或个人身份信息。</p>
         </template>

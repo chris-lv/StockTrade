@@ -1,19 +1,98 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { Save, KeyRound, CalendarDays, DatabaseBackup, CircleHelp, Check, Clock3 } from 'lucide-vue-next'
-import { config as cfg,state as st,send,working } from './core'
+import { computed, nextTick, ref } from 'vue'
+import { Save, KeyRound, CalendarDays, DatabaseBackup, CircleHelp, Check, Clock3, Plus, Trash2 } from 'lucide-vue-next'
+import { config as cfg,state as st,send,working,toast,type ScheduleSlot } from './core'
 const tab=ref('定时简报')
 const vendor=computed(()=>cfg.value?.provider||'local')
 const tabs=['定时简报','操作计划','AI 服务','行情与数据']
-const detail=ref('open')
-const active=computed(()=>cfg.value?.slots.find(s=>s.id===detail.value))
+const detail=ref(''),removing=ref('')
+const active=computed(()=>cfg.value?.slots.find(s=>s.id===detail.value)||cfg.value?.slots[0])
+const nameInput=ref<HTMLInputElement>()
+const list=ref<HTMLElement>()
+const enabled=computed(()=>cfg.value?.slots.filter(s=>s.enabled)||[])
+const conflict=computed(()=>{
+  const seen=new Set<string>()
+  for(const s of enabled.value){
+    if(s.time&&seen.has(s.time))return s.time
+    seen.add(s.time)
+  }
+  return ''
+})
 const dirty=computed(()=>JSON.stringify(cfg.value)!==JSON.stringify(st.value?.config))
+function selectSlot(s:ScheduleSlot){
+  if(s.id!==active.value?.id)removing.value=''
+  detail.value=s.id
+}
+function addSlot(){
+  if(!cfg.value||!st.value)return
+  const rows=cfg.value.slots,used=new Set(rows.map(s=>s.time))
+  const [h,m]=(active.value?.time||'09:00').split(':').map(Number)
+  let time=''
+  for(let i=0;i<1440;i++){
+    const minutes=(h*60+m+30+i)%1440
+    const candidate=[Math.floor(minutes/60),minutes%60].map(n=>String(n).padStart(2,'0')).join(':')
+    if(!used.has(candidate)){time=candidate;break}
+  }
+  if(!time)return toast('当天所有分钟均已有时段，请修改现有时段','error')
+  const names=new Set(rows.map(s=>s.name))
+  let name='自定义简报'
+  for(let n=2;names.has(name);n++)name='自定义简报 '+n
+  // 同类时段使用独立标识，改名或调整时间不改变当天的执行记录。
+  const row={...st.value.manual,id:'slot-'+crypto.randomUUID(),name,time,enabled:true}
+  rows.push(row)
+  selectSlot(row)
+  nextTick(()=>{
+    list.value?.lastElementChild?.scrollIntoView({block:'nearest'})
+    nameInput.value?.focus()
+    nameInput.value?.select()
+  })
+}
+function changeKind(kind:string){
+  const s=active.value,data=st.value
+  if(!s||!data)return
+  const choices=[data.manual,...data.templates]
+  const base=choices.find(t=>t.kind===kind),old=choices.find(t=>t.kind===s.kind)
+  if(!base)return
+  // 切换类型时仅替换预设内容，保留用户手填的名称和提示词。
+  if(s.name===old?.name||s.name==='自定义简报')s.name=kind==='custom'?'自定义简报':base.name
+  if(s.prompt===old?.prompt)s.prompt=base.prompt
+  if(s.limit===old?.limit)s.limit=base.limit
+  s.kind=kind
+}
+function removeSlot(){
+  const rows=cfg.value?.slots
+  if(!rows||!removing.value||removing.value!==active.value?.id)return
+  const i=rows.findIndex(s=>s.id===removing.value)
+  if(i<0)return
+  rows.splice(i,1)
+  detail.value=rows[Math.min(i,rows.length-1)]?.id||''
+  removing.value=''
+}
+function restoreSlots(){
+  if(!cfg.value||!st.value||cfg.value.slots.length)return
+  cfg.value.slots=structuredClone(st.value.templates)
+  detail.value=cfg.value.slots[0].id
+}
 function save(){
-  if(cfg.value?.provider==='local')cfg.value.cloudSchedule=false
+  if(!cfg.value)return
+  const bad=cfg.value.slots.find(s=>!s.time||!s.name.trim()||!s.prompt.trim()||
+    !Number.isInteger(s.limit)||s.limit<80||s.limit>600)
+  if(bad){
+    selectSlot(bad)
+    tab.value='定时简报'
+    return toast('请填写名称、时间、关注重点和 80 至 600 的整数字数','error')
+  }
+  if(conflict.value){
+    tab.value='定时简报'
+    return toast('请先处理重复的启用时间','error')
+  }
+  if(cfg.value.provider==='local')cfg.value.cloudSchedule=false
+  removing.value=''
   send('config',cfg.value)
 }
 function reset(){
   if(st.value)cfg.value=structuredClone(st.value.config)
+  removing.value=''
 }
 </script>
 <template>
@@ -28,38 +107,56 @@ function reset(){
   <template v-if="tab==='定时简报'">
     <section class="panel">
       <div class="between fieldrow">
-        <div><h2>本机交易日简报</h2><p>需要应用运行且电脑唤醒 · 北京时间 · 每个时段每天最多一份</p></div>
+        <div><h2>本机交易日简报</h2><p>需要应用运行且电脑唤醒 · 北京时间 · 每个时段每个交易日最多一份</p></div>
         <input type="checkbox" role="switch" v-model="cfg.schedule" aria-label="总开关"/>
       </div>
-      <div class="between fieldrow">
-        <div><h3>盘前由 Dot 推送 · 09:15</h3>
-          <p>开启时跳过本机盘前定时，仍可手动生成。此开关只控制本机，云端时间、启停及通知需在 Dot 单独管理。</p>
-        </div>
-        <input type="checkbox" role="switch" v-model="cfg.dotOpen" aria-label="跳过本机盘前"/>
+      <div class="between schedule-heading">
+        <div class="row wrap"><h3>定时时段</h3><span class="badge">已选 {{enabled.length}} / {{cfg.slots.length}}</span>
+          <span class="small muted">{{cfg.schedule?'保存后按时间排序':'总开关已关，仅手动生成'}}</span></div>
+        <button class="soft" @click="addSlot"><Plus :size="16"/>新增时段</button>
       </div>
-      <div class="split-settings">
-        <div class="schedule-list">
-          <div v-for="s in cfg.slots" :key="s.id" class="row schedule" :class="{chosen:detail===s.id}" @click="detail=s.id">
-            <span v-if="s.id==='open'&&cfg.dotOpen" class="badge">Dot</span>
-            <input v-else type="checkbox" role="switch" v-model="s.enabled" :aria-label="s.name"/>
-            <button class="text" @click="detail=s.id">{{s.name}}</button>
-            <span v-if="s.id==='open'&&cfg.dotOpen" style="margin-left:auto">09:15</span>
-            <input v-else type="time" v-model="s.time" :aria-label="s.name+'时间'"/>
+      <div v-if="conflict" class="tip warn" role="alert">{{conflict}} 有多个启用的简报，请调整时间或停用其中一条。</div>
+      <div class="split-settings" v-if="active">
+        <div class="schedule-list" ref="list">
+          <div v-for="s in cfg.slots" :key="s.id" class="row schedule"
+            :class="{chosen:active.id===s.id,conflict:conflict&&s.time===conflict&&s.enabled}" @click="selectSlot(s)">
+            <input type="checkbox" role="switch" v-model="s.enabled" :aria-label="s.name"/>
+            <button class="text" :title="s.name" @click="selectSlot(s)">{{s.name||'未命名时段'}}</button>
+            <input type="time" v-model="s.time" :aria-label="s.name+'时间'" @focus="selectSlot(s)"/>
           </div>
         </div>
-        <div class="stack" v-if="active">
-          <h3 class="row"><Clock3 :size="16"/>{{active.name}} · 报告要求</h3>
-          <label>云端 AI 关注重点<textarea rows="4" maxlength="500" v-model="active.prompt"></textarea></label>
-          <label>建议字数（80 – 600 字）<input type="number" min="80" max="600" v-model.number="active.limit"/></label>
-          <p class="muted">{{active.id==='open'&&cfg.dotOpen?'这里仅影响本机手动简报，不会修改 Dot 任务。':'本机按持仓和风险参数计算操作计划。'}}自定义要求仅在启用 AI 解读时发送，请勿填写密钥。</p>
+        <div class="stack slot-editor">
+          <div class="between">
+            <h3 class="row"><Clock3 :size="16"/>{{active.time||'待设置'}} · 时段详情</h3>
+            <button class="text remove-slot" @click="removing=active.id"><Trash2 :size="15"/>删除时段</button>
+          </div>
+          <div v-if="removing===active.id" class="tip warn between wrap" role="alert">
+            <span>移除「{{active.name}}」？已生成的报告会保留。</span>
+            <div class="row"><button class="text" @click="removing=''">取消</button>
+            <button class="text remove-slot" @click="removeSlot">确认删除</button></div>
+          </div>
+          <div class="row fields">
+            <label>简报名称<input ref="nameInput" name="slot-name" maxlength="32" v-model="active.name"/></label>
+            <label>分析类型<select name="slot-kind" :value="active.kind" @change="changeKind(($event.target as HTMLSelectElement).value)">
+              <option value="custom">综合观察</option>
+              <option v-for="t in st.templates" :key="t.kind" :value="t.kind">{{t.name}}</option>
+            </select></label>
+          </div>
+          <label>云端 AI 关注重点<textarea rows="3" maxlength="500" v-model="active.prompt"></textarea></label>
+          <label>建议字数（80 – 600 字）<input type="number" min="80" max="600" step="1" v-model.number="active.limit"/></label>
+          <p class="muted">名称仅在本机显示。关注重点仅在启用云端解读时发送，请勿填写密钥。已生成的时段当天改时后不会重复执行。</p>
         </div>
       </div>
+      <div class="empty" v-else>
+        <Clock3 :size="27"/><h3>暂无定时时段</h3><p>可新增任意时段，或继续手动生成即时简报。</p>
+        <button class="secondary" @click="restoreSlots">恢复五个预设时段</button>
+      </div>
       <div class="between fieldrow">
-        <div><h3>开盘后首次补充分析</h3><p>开启本机简报后，09:30–11:30 首次运行时本地复核一次。已有早盘报告或距早盘任务不足 10 分钟时跳过。</p></div>
+        <div><h3>开盘后首次补充分析</h3><p>需启用早盘观察类型。09:30–11:30 首次运行时本地复核一次，已有早盘报告或临近定时简报时跳过。</p></div>
         <input type="checkbox" role="switch" v-model="cfg.startCheck" aria-label="首次补充分析"/>
       </div>
       <div class="between fieldrow">
-        <div><h3>盘后日线补充复盘</h3><p>需启用本机简报和盘后时段。15:01–22:00 每 15 分钟重试缺失的当日日线，已生成的盘后报告缺日线时本机补一份，不追加 AI 费用。</p></div>
+        <div><h3>盘后日线补充复盘</h3><p>需启用盘后复盘类型。15:01–22:00 每 15 分钟重试缺失的当日日线，已生成的盘后报告缺日线时本机补一份，不追加 AI 费用。</p></div>
         <input type="checkbox" role="switch" v-model="cfg.closeCheck" aria-label="日线补充复盘"/>
       </div>
       <div class="between fieldrow">
@@ -98,7 +195,7 @@ function reset(){
       </div>
       <p>沪深主板股票另估双向过户费和卖出印花税，ETF 只估佣金。补仓和减仓记账时请填写实际总费用。</p>
     </section>
-    <div class="tip"><CircleHelp :size="17"/>本地计划用六只行业 ETF、主板样本和有效的日线池筛选。缺少报价或资金时会提示观望。资金、风险参数与记账明细不随简报发送，Dot 独立运行。</div>
+    <div class="tip"><CircleHelp :size="17"/>本地计划用六只行业 ETF、主板样本和有效的日线池筛选。缺少报价或资金时会提示观望。资金、风险参数与记账明细不随简报发送。</div>
   </template>
   <template v-if="tab==='AI 服务'">
     <section class="panel stack">

@@ -40,18 +40,22 @@ export type Report = {
   id:number, task_key:string|null, title:string, created:string, local_text:string, context:string,
   analysis:string, source:string, status:string, note:string, study:Study|null
 }
+export type ScheduleSlot = {
+  id:string, kind:string, name:string, time:string, enabled:boolean, prompt:string, limit:number
+}
 export type Setting = {
   auto:boolean, interval:number, notify:boolean, schedule:boolean, grace:number,
   startCheck:boolean, closeCheck:boolean, autoCalendar:boolean, dailyBackup:boolean, cooldown:number,
-  dotOpen:boolean, plan:{risk:number,single:number,total:number,stop:number,gain:number,commission:number,minimum:number},
+  plan:{risk:number,single:number,total:number,stop:number,gain:number,commission:number,minimum:number},
   provider:'local'|'openai'|'deepseek', models:{deepseek:string,openai:string},
   shareWatch:boolean, sharePositions:boolean, cloudSchedule:boolean,
-  slots:{id:string,name:string,time:string,enabled:boolean,prompt:string,limit:number}[]
+  slots:ScheduleSlot[]
 }
 export type State = {
   version:string, study:LiveStudy|null, calendarNeed:boolean, lastBackup:string,
   poolDay:string, poolTarget:string|null, syncNote:string,
-  at:string, phase:string, config:Setting, indices:string[], quotes:Record<string,Quote>,
+  at:string, phase:string, config:Setting, templates:ScheduleSlot[], manual:ScheduleSlot,
+  indices:string[], quotes:Record<string,Quote>,
   watch:Watched[], groups:string[], funds:Funds|null, movements:Movement[],
   busy:string[], reports:Report[], warning:string, tray:boolean, calendarEnd:string,
   alerts:{id:number,code:string,time:string,text:string,seen:number}[],

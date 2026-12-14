@@ -10,7 +10,7 @@ import market
 import reports
 from storage import dump
 
-APP_VERSION = "0.4.0"
+APP_VERSION = "0.5.0"
 
 
 class Desk(QObject):
@@ -68,6 +68,7 @@ class Desk(QObject):
         for q in qs.values():
             q["quality"] = market.quality(q,at,self.calendar)
         return dict(version=APP_VERSION,config=self.cfg,at=at.isoformat(timespec="seconds"),
+                    templates=reports.presets(),manual=reports.MANUAL,
                     phase=market.phase(at,self.calendar),indices=market.INDICES,
                     quotes=qs,watch=watched,alerts=self.db.alerts(),study=self.today(at,watched),
                     poolDay=self.pool_day,poolTarget=reports.pool_day(at,self.calendar),syncNote=self.sync_note,
@@ -190,30 +191,30 @@ class Desk(QObject):
             self.sync("calendar",quiet=True)
         if not cfg["schedule"] or market.trading_day(at.date(),self.calendar) is not True:
             return
-        slots = {s["id"]:s for s in cfg["slots"]}
+        # 补充分析只跟随仍启用的同类时段，删除预设不会留下后台任务。
+        enabled = [s for s in cfg["slots"] if s["enabled"]]
+        mornings = [s for s in enabled if s["kind"]=="morning"]
+        closes = [s for s in enabled if s["kind"]=="close"]
         def done(name):
             key = today+":"+name
             return key in self.pending or self.db.has_report(key)
         def supplement(name,title):
-            self.report(dict(slots["morning" if name=="start" else "close"],id=name,name=title),
-                        today+":"+name,False,"")
-        if cfg["startCheck"] and "09:30"<=clock<"11:30" and not done("start") and not done("morning"):
-            morning = slots["morning"]
-            target = datetime.fromisoformat(today+"T"+morning["time"]).replace(tzinfo=at.tzinfo)
-            nearby = (-60*(cfg["grace"]+1)<(target-at).total_seconds()<=600
-                      and target>=self.enabled_at.replace(second=0,microsecond=0))
-            if not morning["enabled"] or not nearby:
+            self.report(dict(reports.MANUAL,id=name,name=title),today+":"+name,False,"")
+        if (cfg["startCheck"] and mornings and "09:30"<=clock<"11:30" and not done("start")
+                and not any(done(s["id"]) for s in mornings)):
+            nearby = any(0 <= (reports.target_time(at,s)-at).total_seconds() <= 600 for s in enabled)
+            if not nearby and not reports.due(at,cfg,self.calendar,self.enabled_at,lambda k:False):
                 supplement("start","开盘后补充分析")
-        if not (cfg["closeCheck"] and slots["close"]["enabled"] and "15:01"<=clock<"22:00"):
+        if not (cfg["closeCheck"] and closes and "15:01"<=clock<"22:00"):
             return
         if self.pool_day!=today:
             last = self.db.cached("screen.attempt")
             if "bao" not in self.busy and (not last or (at-datetime.fromisoformat(last)).total_seconds()>=900):
                 self.db.cache("screen.attempt",at.isoformat())
                 self.sync("screen",quiet=True)
-        elif not done("review") and self.db.has_report(today+":close"):
-            original = self.db.study_for(today+":close")
-            if original and original["poolDay"]!=today:
+        elif not done("review"):
+            originals = [study for s in closes if (study:=self.db.study_for(today+":"+s["id"]))]
+            if originals and all(study["poolDay"]!=today for study in originals):
                 supplement("review","日线补充复盘")
 
     def inform(self,title,body):
@@ -354,12 +355,12 @@ class Desk(QObject):
             self.samples,self.minute_slot = {},None
             self.fresh = {c:q for c,q in data.items() if q==latest.get(c)}
             self.review_quotes(at)
-            if slot["id"]=="close":
+            if slot["kind"]=="close":
                 self.last_state = ""
             def present(text=""):
                 # 锁屏通知不展示证券名称、金额及数量。
                 headline = next((s for s in local.splitlines() if s.startswith("操作计划 · ")), "报告已生成")
-                self.inform(slot["name"],headline+" 请在应用内核对。")
+                self.inform(reports.KINDS[slot["kind"]],headline+" 请在应用内核对。")
                 self.notice.emit(text or slot["name"]+"已生成","info")
             if allow:
                 model = cfg["models"][vendor]
@@ -435,11 +436,21 @@ class Desk(QObject):
                 self.sync(v["kind"])
             elif action=="config":
                 new = reports.validate(v)
-                if new["schedule"] and new["cloudSchedule"] and self.snapshot()["keyStatus"][new["provider"]]=="未配置":
+                if (new["schedule"] and new["cloudSchedule"] and any(s["enabled"] for s in new["slots"])
+                        and self.snapshot()["keyStatus"][new["provider"]]=="未配置"):
                     raise ValueError("自动调用前请先配置对应密钥")
-                if new["schedule"] and (not self.cfg["schedule"] or new["slots"] != self.cfg["slots"]
+                # 单条改时只重置该时段的补报起点，避免新增任务追发，或漏掉其他时段的补报。
+                at = market.now()
+                old = {s["id"]:s for s in self.cfg["slots"]}
+                for row in new["slots"]:
+                    prior = old.get(row["id"])
+                    if not prior or prior["time"]!=row["time"] or prior["enabled"]!=row["enabled"]:
+                        row["since"] = at.isoformat()
+                    elif "since" in prior:
+                        row["since"] = prior["since"]
+                if new["schedule"] and (not self.cfg["schedule"]
                                          or (new["cloudSchedule"] and not self.cfg["cloudSchedule"])):
-                    self.enabled_at = market.now()
+                    self.enabled_at = at
                     self.db.set_setting("enabledAt",self.enabled_at.isoformat())
                 self.db.set_setting("config",new)
                 self.cfg = new
@@ -458,7 +469,9 @@ class Desk(QObject):
                         self.db.set_setting("saved."+vendor,True)
                     self.notice.emit("密钥已存入系统密钥库" if persist else "密钥仅本次运行有效","info")
             elif action=="report":
-                slot = next(s for s in self.cfg["slots"] if s["id"]==v["slot"])
+                slot = next((s for s in [*self.cfg["slots"],reports.MANUAL] if s["id"]==v["slot"]),None)
+                if not slot:
+                    raise ValueError("时段已移除，请重新选择简报")
                 question = str(v.get("question","")).strip()[:500]
                 if "sk-" in question:
                     raise ValueError("请勿在问题中粘贴密钥")
