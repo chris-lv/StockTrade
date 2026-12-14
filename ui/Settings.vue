@@ -2,8 +2,16 @@
 import { computed, nextTick, ref } from 'vue'
 import { Save, KeyRound, CalendarDays, DatabaseBackup, CircleHelp, Check, Clock3, Plus, Trash2 } from 'lucide-vue-next'
 import { config as cfg,state as st,send,working,toast,type ScheduleSlot } from './core'
-const tab=ref('定时简报')
+const props=defineProps<{initial:string}>()
+const tab=ref(props.initial==='ai'?'AI 服务':'定时简报')
 const vendor=computed(()=>cfg.value?.provider||'local')
+const profile=computed(()=>cfg.value?.profiles[vendor.value])
+function choose(id:string){
+  if(!cfg.value||id===vendor.value)return
+  // 供应商切换后需要重新选择定时与共享范围，避免旧授权随配置转移。
+  cfg.value.provider=id
+  cfg.value.trackBrief=cfg.value.cloudSchedule=cfg.value.shareWatch=cfg.value.sharePositions=false
+}
 const tabs=['定时简报','操作计划','AI 服务','行情与数据']
 const detail=ref(''),removing=ref('')
 const active=computed(()=>cfg.value?.slots.find(s=>s.id===detail.value)||cfg.value?.slots[0])
@@ -142,9 +150,9 @@ function reset(){
               <option v-for="t in st.templates" :key="t.kind" :value="t.kind">{{t.name}}</option>
             </select></label>
           </div>
-          <label>云端 AI 关注重点<textarea rows="3" maxlength="500" v-model="active.prompt"></textarea></label>
+          <label>AI 关注重点<textarea rows="3" maxlength="500" v-model="active.prompt"></textarea></label>
           <label>建议字数（80 – 600 字）<input type="number" min="80" max="600" step="1" v-model.number="active.limit"/></label>
-          <p class="muted">名称仅在本机显示。关注重点仅在启用云端解读时发送，请勿填写密钥。已生成的时段当天改时后不会重复执行。</p>
+          <p class="muted">名称仅在本机显示。关注重点仅在启用 AI 解读时发送，请勿填写密钥。已生成的时段当天改时后不会重复执行。</p>
         </div>
       </div>
       <div class="empty" v-else>
@@ -199,19 +207,33 @@ function reset(){
   </template>
   <template v-if="tab==='AI 服务'">
     <section class="panel stack">
-      <h2>研究报告生成方式</h2>
+      <div class="between"><h2>模型服务</h2><span class="badge">切换服务会关闭定时 AI 与信息共享</span></div>
       <div class="providers">
-        <button v-for="p in (['local','deepseek','openai'] as const)" :key="p" :class="{chosen:vendor===p}" @click="cfg.provider=p">
-          <div class="between"><h3>{{p==='local'?'本地摘要':p==='deepseek'?'DeepSeek':'OpenAI'}}</h3><Check v-if="vendor===p" :size="17"/></div>
-          <p>{{p==='local'?'无需密钥 · 规则生成':st.keyStatus[p]+' · 按用量计费'}}</p>
+        <button v-for="(name,p) in st.providers" :key="p" :class="{chosen:vendor===p}" @click="choose(String(p))">
+          <div class="between"><h3>{{name}}</h3><Check v-if="vendor===p" :size="17"/></div>
+          <p>{{p==='local'?'无需密钥 · 规则生成':p==='ollama'?'本机端口 · 无需密钥':st.keyStatus[p]+' · 按用量计费'}}</p>
         </button>
       </div>
-      <template v-if="vendor!=='local'">
-        <div class="row fields"><label>模型标识<input v-model.trim="cfg.models[vendor]" maxlength="96"/></label>
-          <button class="secondary" @click="send('key',{vendor})"><KeyRound :size="16"/>配置 API Key</button>
+      <template v-if="profile">
+        <div class="between"><h3>{{st.providers[vendor]}} · 模型配置</h3>
+          <button v-if="vendor!=='ollama'" class="secondary" @click="send('key',{vendor})"><KeyRound :size="16"/>配置 API Key</button>
         </div>
-        <p class="muted">密钥通过独立系统窗口录入并立即生效，可选存到系统密钥库。模型权限及费用以你的服务商账户为准。</p>
-        <div class="tip"><CircleHelp :size="17"/>请求默认仅含指数行情、公开行业 ETF 对比、报告要求和你输入的问题。只访问所选服务商的官方接口，未启用联网搜索。</div>
+        <div class="row fields">
+          <label>默认模型<input name="model" v-model.trim="cfg.models[vendor]" maxlength="128"/></label>
+          <label>定时简报<input name="scheduled-model" v-model.trim="profile.schedule" placeholder="沿用默认模型" maxlength="128"/></label>
+          <label>选股与诊断<input name="research-model" v-model.trim="profile.research" placeholder="沿用默认模型" maxlength="128"/></label>
+        </div>
+        <div class="row fields">
+          <label>输出上限（Token）<input v-model.number="profile.limit" type="number" min="256" max="32768"/></label>
+          <label>超时（秒）<input v-model.number="profile.timeout" type="number" min="10" max="300"/></label>
+          <label v-if="vendor!=='openai'">采样温度（0–1）<input v-model.number="profile.temperature" type="number" min="0" max="1" step="0.1" placeholder="模型默认"/></label>
+        </div>
+        <label v-if="vendor==='qwen'">百炼业务空间 ID（北京）<input v-model.trim="profile.workspace" maxlength="63" placeholder="留空使用原北京地域公共域名"/></label>
+        <p v-if="vendor==='ollama'">先启动本机 Ollama，填写已安装的模型名称。仅连接 127.0.0.1:11434，不发送密钥。是否转发数据取决于本机服务及所选模型。</p>
+        <p v-else>密钥通过独立系统窗口录入并立即生效，可选存到系统密钥库。模型名称、参数支持与费用以服务商为准。温度越低，输出通常越稳定。</p>
+        <div class="tip"><CircleHelp :size="17"/>简报默认只发送指数、行业样本、要求和问题。研究页按需发送所选标的公开数据、公告标题与问题。下方共享开关只用于简报。</div>
+        <div class="between fieldrow"><div><h3>追踪简报方向</h3><p>AI 简报附带最多 3 只公开日线候选或行业 ETF，记录未来 5 个交易日的判断。沿用同次调用，可能增加用量。格式不合格时不计入。</p></div>
+          <input type="checkbox" role="switch" v-model="cfg.trackBrief" aria-label="追踪简报方向"/></div>
         <div class="between fieldrow"><div><h3>附带自选行情</h3><p>发送最多 15 只关注标的的名称、价格、涨跌和时间，持仓标的优先。</p></div>
           <input type="checkbox" role="switch" v-model="cfg.shareWatch" aria-label="共享自选行情"/></div>
         <div class="between fieldrow"><div><h3>附带持仓盈亏与风险</h3><p>会发送标的名称、估算盈亏金额及比例、触发风险，可能推算持仓。默认关闭。</p></div>

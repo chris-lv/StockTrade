@@ -392,6 +392,22 @@ class Store:
             ON p.id='study.'||r.id ORDER BY r.id DESC LIMIT 1""").fetchone()
         return json.loads(row[0]) if row else None
 
+    def recent_studies(self):
+        return [json.loads(r[0]) for r in self.user.execute("""SELECT p.data FROM reports r
+            JOIN prefs p ON p.id='study.'||r.id ORDER BY r.id DESC LIMIT 60""")]
+
+    def study_events(self, rid):
+        prefix = f"study.event.{int(rid)}."
+        events = {}
+        for key,data in self.user.execute("SELECT id,data FROM prefs WHERE id GLOB ? ORDER BY id",(prefix+"*",)):
+            code,stamp = key[len(prefix):][:9],key[len(prefix)+10:]
+            events.setdefault(code,(json.loads(data),stamp))
+        return events
+
+    def research_log(self):
+        return [json.loads(r[0]) for r in self.user.execute(
+            "SELECT data FROM prefs WHERE id GLOB 'research.ai.*' ORDER BY id DESC LIMIT 60")]
+
     def study_for(self, task_key):
         row = self.user.execute("SELECT id FROM reports WHERE task_key=?", (task_key,)).fetchone()
         return self.setting("study."+str(row[0])) if row else None
@@ -411,10 +427,12 @@ class Store:
             self._put_setting(f'study.event.{study["id"]}.{code}.{at.isoformat()}',label)
         return True
 
-    def complete_report(self, rid, analysis, source, note):
+    def complete_report(self, rid, analysis, source, note, research=None):
         with self.user:
             self.user.execute("""UPDATE reports SET analysis=?,source=?,note=?,status='完成'
                                WHERE id=?""", (analysis,source,note,rid))
+            if research:
+                self._put_setting(research["id"],research)
 
     def reports(self):
         return [dict(r,study=json.loads(r["study"]) if r["study"] else None) for r in self.user.execute(

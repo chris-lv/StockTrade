@@ -4,13 +4,16 @@ from datetime import datetime
 from threading import Thread
 from time import monotonic
 
-from PySide6.QtCore import QObject, QTimer, Signal, Slot, Qt
+from PySide6.QtCore import QObject, QTimer, Signal, Slot, Qt, QUrl
+from PySide6.QtGui import QDesktopServices
 
 import market
 import reports
+import research
+import strategy
 from storage import dump
 
-APP_VERSION = "0.5.0"
+APP_VERSION = "0.8.0"
 
 
 class Desk(QObject):
@@ -42,6 +45,8 @@ class Desk(QObject):
         self.samples = {}
         self.minute_slot = None
         self.pool_view = "screen"
+        self.research_focus = ""
+        self.lab_open = False
         self.backup_attempt = ""
         self.has_tray = False
         self.finished.connect(self.finish, Qt.ConnectionType.QueuedConnection)
@@ -76,7 +81,8 @@ class Desk(QObject):
                     groups=self.db.group_names(), funds=self.db.setting("portfolio.funds"),
                     movements=self.db.movements(),
                     reports=self.db.reports(),busy=sorted(self.busy),warning=self.warning,
-                    keyStatus={k:("系统密钥库" if self.db.setting("saved."+k,False) else (
+                    providers={"local":"本地摘要",**reports.PROVIDERS},
+                    keyStatus={k:("无需密钥" if k=="ollama" else "系统密钥库" if self.db.setting("saved."+k,False) else (
                         "会话" if k in self.keys.session else "未配置"))
                                for k in reports.PROVIDERS},
                     tray=self.has_tray,calendarEnd=max(["2026-12-31",*self.calendar.keys()]),
@@ -276,6 +282,8 @@ class Desk(QObject):
             data.update(source="BaoStock" if kind=="screen" else "腾讯行情",
                         fetched=market.now().isoformat(timespec="seconds"))
             self.db.cache("pool."+kind,data)
+            if kind=="screen" and self.lab_open:
+                self.ranking()
         current = data or self.db.cached("pool."+kind,dict(rows=[],day=""))
         if self.pool_view==kind:
             self.result.emit("pool",dump(dict(kind=kind,industries=reports.industry_strength(current),**current)))
@@ -363,12 +371,26 @@ class Desk(QObject):
                 self.inform(reports.KINDS[slot["kind"]],headline+" 请在应用内核对。")
                 self.notice.emit(text or slot["name"]+"已生成","info")
             if allow:
-                model = cfg["models"][vendor]
+                model = reports.model_for(cfg,"schedule" if key else "manual")
+                targets = []
+                if cfg["trackBrief"]:
+                    snapshots = {c:q for c,q in data.items() if latest.get(c)==q}
+                    msg,targets = research.brief_prompt(msg,snapshots,pool,at,self.calendar)
                 def save(analysis="",error=""):
-                    self.db.complete_report(rid,analysis,reports.PROVIDERS[vendor]+" · "+model
-                                            if analysis else "本地",error)
+                    source = reports.PROVIDERS[vendor]+" · "+model if analysis else "本地"
+                    study = None
+                    if targets and analysis:
+                        analysis,items = research.split_brief(analysis,targets)
+                        if items:
+                            stamp = market.now().isoformat(timespec="microseconds")
+                            study = dict(id="research.ai."+stamp,created=stamp,day=targets[0]["time"][:10],
+                                title=f"简报 #{rid}",source=source,codes=[x["code"] for x in items],
+                                question="",items=items,text="")
+                        else:
+                            error = "简报方向未通过校验，不计入追踪"
+                    self.db.complete_report(rid,analysis,source,error,study)
                     present("已保留本地摘要，"+error if error else "")
-                self.launch("ai."+str(rid), lambda:reports.generate(vendor,model,msg,self.keys),
+                self.launch("ai."+str(rid), lambda:reports.generate(vendor,model,msg,self.keys,cfg["profiles"][vendor]),
                             save,lambda message:save(error=message))
             else:
                 present()
@@ -376,6 +398,159 @@ class Desk(QObject):
             self.pending.discard(key)
             if not key:
                 raise ValueError("正在生成报告，请稍候")
+
+    def ranking(self):
+        flagged = research.event_scores(self.db.cached("lab.events",{}),market.now())
+        result = research.rank(self.db.cached("pool.screen",{}),self.db.watchlist(),
+            self.db.setting("portfolio.funds"),self.db.setting("lab.mix",research.WEIGHTS),flagged,self.research_focus)
+        self.result.emit("ranking",dump(result))
+        return result
+
+    def public_view(self, refresh):
+        self.lab_open = True
+        cached = self.db.cached("lab.public",{})
+        self.result.emit("feeds",dump(cached))
+        self.ranking()
+        if not refresh:
+            return
+        day = str(market.historical_day(market.now(),self.calendar))
+        def ready(data):
+            self.db.cache("lab.public",data)
+            self.result.emit("feeds",dump(data))
+        self.launch("feeds",lambda:research.refresh_public(day,cached),ready)
+
+    def diagnose(self, raw):
+        if "diagnose" in self.busy:
+            raise ValueError("请等待上一只标的分析完成")
+        code = market.code_of(raw)
+        if code in market.BENCH:
+            raise ValueError("请选择个股或行业 ETF")
+        day = str(market.historical_day(market.now(),self.calendar))
+        self.research_focus = code
+        cached = self.db.cached("lab.stock."+code,{})
+        self.result.emit("diagnosis",dump(cached or None))
+        self.ranking()
+        def ready(data):
+            self.db.cache("lab.stock."+code,data)
+            if "notices" in data:
+                events = self.db.cached("lab.events",{})
+                today = str(market.now().date())
+                events = {c:d for c,d in events.items() if d["time"][:10]==today}
+                events[code] = data["notices"]
+                self.db.cache("lab.events",events)
+            self.ranking()
+            self.result.emit("diagnosis",dump(data))
+        self.launch("diagnose",lambda:research.diagnosis(code,day,cached),ready)
+
+    def analyze(self, req):
+        cfg = self.cfg
+        vendor = cfg["provider"]
+        if vendor not in reports.PROVIDERS:
+            raise ValueError("请先在偏好设置中选择模型并保存")
+        if any(n.startswith("ai.") for n in self.busy):
+            raise ValueError("请等待上一次模型解读完成")
+        day = str(market.historical_day(market.now(),self.calendar))
+        ranked = self.ranking()
+        detail = None
+        if req["kind"]=="stock":
+            code = market.code_of(req["code"])
+            detail = self.db.cached("lab.stock."+code,{})
+            if (code!=self.research_focus or "diagnose" in self.busy or detail.get("bars",{}).get("day")!=day):
+                raise ValueError("请先更新该标的已收盘日线")
+            row = ranked["selected"] if ranked["day"]==day else None
+            targets = [row or dict(code=code,name=detail.get("quote",{}).get("name",code),
+                                   price=market.scale(detail["bars"]["close"]))]
+            title = "个股诊断"
+        else:
+            codes = req.get("codes",[])
+            allowed = {row["code"]:row for row in ranked["rows"] if row["score"] is not None}
+            if (ranked["day"]!=day or not 1<=len(codes)<=5 or len(set(codes))!=len(codes)
+                    or any(c not in allowed for c in codes)):
+                raise ValueError("请同步最新日线，并选择 1 到 5 只有效候选")
+            targets = [allowed[c] for c in codes]
+            title = "候选比较"
+        question = req.get("question","").strip()
+        messages = research.prompt(targets,day,question,detail)
+        model = reports.model_for(cfg,"research")
+        def ready(text):
+            now = market.now().isoformat(timespec="microseconds")
+            record = dict(research.parse_analysis(text,targets),id="research.ai."+now,day=day,title=title,
+                          created=now,source=reports.PROVIDERS[vendor]+" · "+model,question=question,
+                          codes=[x["code"] for x in targets])
+            self.db.set_setting(record["id"],record)
+            self.result.emit("analysis",dump(record))
+            self.notice.emit("研究结果已保存在本机" if record["items"] else "已保留原文，格式不完整，未计入统计","info")
+        self.launch("ai.research",lambda:reports.generate(vendor,model,messages,self.keys,cfg["profiles"][vendor]),ready)
+
+    def show_review(self, refresh=False):
+        items = strategy.candidates(self.db)
+        saved = self.db.setting("lab.outcomes",{})
+        day = reports.pool_day(market.now(),self.calendar)
+        codes = list(dict.fromkeys(x["code"] for x in items if x["eligible"] and x["id"] not in saved))
+        charts = {c:self.db.cached("chart."+c) for c in codes}
+        complete = strategy.review(items,charts,self.calendar,day or "",saved)
+        if complete.keys()-saved.keys():
+            self.db.set_setting("lab.outcomes",{**saved,**complete})
+        self.result.emit("review",dump(dict(items=items,history=self.db.research_log(),day=day)))
+        self.show_paper()
+        if not refresh:
+            return
+        pending = list(dict.fromkeys(x["code"] for x in items if x["eligible"]
+                       and x["outcome"]["note"] in ("待更新日线","日线不完整","基准日缺失","等待第 5 日")))
+        if not pending or not day:
+            self.notice.emit("暂无需要更新的日线，请检查交易日和到期时间","info")
+            return
+        def ready(data):
+            for c,chart in data.items():
+                self.db.cache("chart."+c,chart)
+            self.show_review()
+            self.notice.emit(f"日线更新 {len(data)} / {len(pending)}，未完成项保留原记录","info")
+        self.launch("review",lambda:strategy.fetch_charts(pending),ready)
+
+    def show_paper(self, refresh=False):
+        book = self.db.setting("lab.paper")
+        codes = [c for c,p in (book or {}).get("positions",{}).items() if p["qty"]]
+        def show(quotes):
+            self.result.emit("paper",dump(strategy.valuation(book,quotes,str(market.now().date()))))
+        show(self.db.cached("lab.quotes",{}))
+        if refresh and codes:
+            def ready(data):
+                self.db.cache("lab.quotes",{**self.db.cached("lab.quotes",{}),**data})
+                self.show_paper()
+                self.notice.emit(f"更新 {len(data)} / {len(codes)} 只模拟持仓报价","info")
+            self.launch("paper",lambda:market.quotes(codes),ready)
+
+    def paper(self, req):
+        book = self.db.setting("lab.paper")
+        if req["side"]=="start":
+            if book:
+                raise ValueError("模拟账户已开通")
+            book = strategy.start_account(req["initial"])
+        else:
+            book = strategy.paper_change(book,req,market.now(),self.cfg["plan"])
+        self.db.set_setting("lab.paper",book)
+        self.show_paper()
+        self.notice.emit("已更新独立模拟账本","info")
+
+    def backtest(self, req):
+        args = strategy.parameters(req)
+        day = str(market.historical_day(market.now(),self.calendar))
+        plan,code = self.cfg["plan"],args["code"]
+        cached = self.db.cached("chart."+code)
+        def work():
+            try:
+                chart = market.candles(code)
+            except Exception:
+                chart = None
+            if not chart and not cached:
+                raise ValueError("暂无回测所需日线")
+            return chart,strategy.backtest(args,chart or cached,day,plan)
+        def ready(pair):
+            chart,result = pair
+            if chart:
+                self.db.cache("chart."+code,chart)
+            self.result.emit("backtest",dump(dict(result,cached=not chart)))
+        self.launch("backtest",work,ready)
 
     @Slot(str,str)
     def command(self,action,payload):
@@ -389,6 +564,27 @@ class Desk(QObject):
                 self.refresh()
             elif action=="chart":
                 self.load_chart(v["code"])
+            elif action=="research":
+                self.public_view(v.get("refresh") is True)
+            elif action=="weights":
+                self.db.set_setting("lab.mix",research.weights(v))
+                self.ranking()
+                self.notice.emit("评分权重已保存并重新排序","info")
+            elif action=="diagnose":
+                self.diagnose(v["code"])
+            elif action=="analyze":
+                self.analyze(v)
+            elif action=="article":
+                if not research.valid_url(v["url"]) or not QDesktopServices.openUrl(QUrl(v["url"])):
+                    raise ValueError("未能打开原文，请核对链接或系统浏览器")
+            elif action=="review":
+                self.show_review(v.get("refresh") is True)
+            elif action=="paper":
+                self.paper(v)
+            elif action=="paperQuotes":
+                self.show_paper(True)
+            elif action=="backtest":
+                self.backtest(v)
             elif action=="previewMovement":
                 # 未确认的预览不写库，也不触发整页快照刷新。
                 try:
@@ -459,7 +655,7 @@ class Desk(QObject):
                 self.notice.emit("设置已生效","info")
             elif action=="key":
                 vendor = v["vendor"]
-                if vendor not in reports.PROVIDERS:
+                if vendor not in reports.PROVIDERS or vendor=="ollama":
                     raise ValueError("请先选择模型服务")
                 choice = self.key_editor(reports.PROVIDERS[vendor])
                 if choice:
