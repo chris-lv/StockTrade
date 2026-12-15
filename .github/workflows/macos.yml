@@ -39,7 +39,10 @@ jobs:
       - name: Render the application icon
         shell: python
         run: |
+          import sys
           from pathlib import Path
+          # Actions 的脚本文件位于临时目录，需要从检出目录导入应用图标。
+          sys.path.insert(0,str(Path.cwd()))
           from main import QApplication, Qt, icon
           app = QApplication(["StockTrade", "-platform", "offscreen"])
           original = icon().pixmap(128)
