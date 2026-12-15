@@ -196,15 +196,20 @@ def parameters(req):
     return args
 
 
+def backtest_window(args, rows):
+    # 桌面和公开工具共用同一段样本，避免诊断缺口时多算或漏算预热日。
+    warmup = args["slow"]+int(args["kind"]=="breakout")
+    return rows[-(args["period"]+warmup):],warmup
+
+
 def backtest(args, chart, day, plan, calendar=None):
-    rows = completed(chart,day)
+    rows,warmup = backtest_window(args,completed(chart,day))
     slow,fast = args["slow"],args["fast"]
-    warmup = slow+int(args["kind"]=="breakout")
-    start = max(warmup,len(rows)-args["period"])
+    start = warmup
     if len(rows)-start<20:
         raise ValueError("暂无足够的已收盘日线，请缩短长窗口或更换标的")
     # 突破策略的前一日还要向前取 slow 根，预热期同样不能跳过缺口。
-    issue = market.daily_issue(rows[start-warmup:],day,calendar or {})
+    issue = market.daily_issue(rows,day,calendar or {})
     if issue:
         raise ValueError(issue)
     cash = initial = peak = args["initial"]

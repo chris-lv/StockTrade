@@ -4,6 +4,8 @@
 
 StockTrade 把行情、自选、持仓和交易日简报放在一个桌面窗口里。账户数据保存在本机 SQLite 数据库中，无需部署服务端。行情查询需要联网，生成本地简报无需 API Key。
 
+**v0.9.0** 支持[自定义图表配色与公式线](#图表配色与公式线)。同一服务商首次读取密钥成功后，本次运行可复用授权。外部 AI 可通过[独立的 MCP 入口](#外部-ai-只读研究mcp)查询公开行情、已收盘日线和策略回测。
+
 > 应用不连接券商，也不会下单。价格区间、数量和止盈止损线是根据行情快照与个人参数计算的参考值。数据可能延迟，实际资金、持仓和可卖数量请以券商记录为准。
 
 ## 下载桌面版
@@ -12,15 +14,17 @@ StockTrade 把行情、自选、持仓和交易日简报放在一个桌面窗口
 
 | 版本 | macOS · Apple Silicon | Windows · x64 | 文件校验 |
 | --- | --- | --- | --- |
+| [v0.9.0](https://github.com/chris-lv/StockTrade/releases/tag/v0.9.0) | [下载 DMG](https://github.com/chris-lv/StockTrade/releases/download/v0.9.0/StockTrade-0.9.0-macOS-arm64.dmg) | [下载 ZIP](https://github.com/chris-lv/StockTrade/releases/download/v0.9.0/StockTrade-0.9.0-Windows-x64.zip) | [SHA256SUMS.txt](https://github.com/chris-lv/StockTrade/releases/download/v0.9.0/SHA256SUMS.txt) |
 | [v0.8.1](https://github.com/chris-lv/StockTrade/releases/tag/v0.8.1) | [下载 DMG](https://github.com/chris-lv/StockTrade/releases/download/v0.8.1/StockTrade-0.8.1-macOS-arm64.dmg) | [下载 ZIP](https://github.com/chris-lv/StockTrade/releases/download/v0.8.1/StockTrade-0.8.1-Windows-x64.zip) | [SHA256SUMS.txt](https://github.com/chris-lv/StockTrade/releases/download/v0.8.1/SHA256SUMS.txt) |
 
 - **Mac**　适用于 M 系列芯片。打开磁盘映像，将 `StockTrade.app` 拖到「应用程序」。
 - **Windows**　将便携包完整解压到一个新目录，双击 `StockTrade\StockTrade.exe`。请保留旁边的 `_internal` 文件夹。
 - **升级**　先在「偏好设置 → 行情与数据」备份并退出旧版，再替换应用。账户库与安装目录分开存放。
+- **外部 AI**　桌面包不含 MCP 启动程序。请单独下载 [v0.9.0 源码 ZIP](https://github.com/chris-lv/StockTrade/archive/refs/tags/v0.9.0.zip)，解压后按[接入步骤](#接入和停用)配置。仅使用桌面功能无需安装 Python。
 
 桌面包未使用开发者证书签名，Mac 版也未经过 Apple 公证。系统可能提示无法验证开发者。请确认下载来源，并核对文件的 SHA-256 校验值。校验不一致时请勿运行。
 
-在下载目录中，macOS 可执行 `shasum -a 256 StockTrade-0.8.1-macOS-arm64.dmg`，Windows PowerShell 可执行 `Get-FileHash .\StockTrade-0.8.1-Windows-x64.zip -Algorithm SHA256`。将结果与上表文件中的同名记录比较。
+在下载目录中，macOS 可执行 `shasum -a 256 StockTrade-0.9.0-macOS-arm64.dmg`，Windows PowerShell 可执行 `Get-FileHash .\StockTrade-0.9.0-Windows-x64.zip -Algorithm SHA256`。将结果与对应版本校验文件中的同名记录比较。
 
 ## 从源码启动
 
@@ -49,6 +53,27 @@ python main.py
 2. 在「条件选股 → 盘后日线池」点击「同步最近日线」。同步完成后可按行业、涨幅、成交额和换手率筛选。日线未发布时仍可生成简报，过期日线不会参与新候选筛选。
 3. 在「市场总览」点击「生成计划」，选择简报时段，再点击「生成本地简报」。在「研究简报」查看当时的行情和计算依据，回到首页查看最新计划的复核状态。
 4. 需要测算数量时，在「自选与持仓 → 仓位设置」录入本金和可用资金，再到「偏好设置 → 操作计划」核对风险预算、仓位上限和费用。保存后重新生成计划，历史简报保持原样。
+
+## 图表配色与公式线
+
+在「市场总览」或「行情详情」点击图表右上角的调节按钮，或进入「偏好设置 → 图表与配色」。右侧用当前标的的日线预览。点击「保存设置」后应用到工作台，离开前也可以选择「放弃改动」。
+
+- **涨跌色**　可切换红涨绿跌、绿涨红跌，或点击色块分别选择颜色。K 线、成交量柱、行情涨跌和盈亏同步切换。K 线及柱子比较当日收盘与开盘，报价涨跌幅比较最新价与昨收，方向可能不同。
+- **曲线**　分别设置 MA5、MA10、MA20、策略收益与持有基准。收盘线默认跟随所选区间的涨跌，选择颜色后改用固定色。恢复默认配色会保留自定义公式线。
+- **公式线**　点击示例或「新增公式线」，填写名称、公式、颜色及生效范围。默认只显示在当前证券上，也可以选择所有证券。最多保存 6 条，每条可以单独停用或移除。K 线及价格走势图都用虚线显示，指向某一天可以查看对应数值。
+
+| 想画的线 | 公式 |
+| --- | --- |
+| 价格为 12.50 的水平线 | `12.50` |
+| 20 日均线上方 5% | `MA(CLOSE,20)*1.05` |
+| 12 日指数移动平均线 | `EMA(C,12)` |
+| 此前 20 根日线的最高价，不含当天 | `REF(HHV(H,20),1)` |
+| 最近 10 根日线的最低价，含当天 | `LLV(LOW,10)` |
+| 当日高低价中点 | `(H+L)/2` |
+
+开、高、低、收可写为 `OPEN`、`HIGH`、`LOW`、`CLOSE` 或首字母，大小写均可。支持四则运算、括号及表内函数，周期为 1–180 的正整数。每条公式最多 120 个字符。EMA 用首个完整窗口的均值起算。样本不足、除零或计算无效时留空。
+
+公式先按当前标的已取得的日线顺序计算，再截取图中区间。周期按实际行数计算，停牌或缺失日期不会自动补齐，盘中末根日线可能变化。水平线的单位与图中价格或指数点数一致，请注意复权方式。公式和配色只保存在本机偏好中，不发送给模型，不参与提醒和回测。
 
 ## 仓位与记账
 
@@ -137,13 +162,68 @@ python main.py
 
 云端密钥通过独立窗口录入，可仅保留在当前会话或存入系统密钥库。请勿在模型名、问题和提示词中填写密钥。切换服务商会关闭定时 AI、简报方向追踪和附带自选、持仓的选项，请按需重新开启。模型调用可能产生费用，失败后不自动重试。
 
+同一服务商首次从系统密钥库读取成功后，StockTrade 在本次运行的内存中复用密钥，手动解读、定时简报和研究请求共享本次授权。拒绝或取消读取后可以重试。关闭窗口后若程序仍在托盘运行，会话仍然有效。完全退出后内存缓存失效，重启时系统可能再次询问。如果在系统密钥库中更换或移除了密钥，请完全退出后重新启动，或在「AI 服务」中重新配置。
+
 简报默认只附带指数、行业样本、报告要求和用户问题。附带自选行情、持仓盈亏与风险需分别开启。研究页模型调用仅发送选中标的的公开数据、个股诊断的公告标题和问题，不发送账户余额、持仓成本、模拟账本或资金评分。分享「脱敏摘要」前，请核对预览中的可选字段。
 
-### 外部 AI 协作评估
+## 外部 AI 只读研究（MCP）
 
-当前版本没有启动 MCP 服务。MCP 是让 AI 客户端按约定发现并调用工具的协议。若需要从外部助手完成跨标的比较，建议先通过[标准输入输出](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)启动本机子进程，按需提供公开行情、去除资金维度的评分和指定参数的回测。客户端拿到的数据可能发送给它使用的模型。
+MCP（模型上下文协议）让 AI 客户端发现并调用本机工具。v0.9.0 源码使用[官方 Python SDK](https://py.sdk.modelcontextprotocol.io/) 的标准输入输出传输（`stdio`）。客户端按需启动子进程，关闭连接后进程退出。无需打开桌面窗口、启动网络服务或配置模型密钥。
 
-首期建议禁用任意 SQL、文件访问、密钥读取、账户修改和下单。后续可增加脱敏报告摘要、待确认的提醒草稿与调用日志，写入前在桌面端展示变更并由用户确认。外部客户端负责发起工具调用，本机定时调度仍由应用管理。可参考 [MCP 工具与人工确认](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)。
+**连接前请确认数据范围。** 行情供应商会收到查询代码。客户端可能将你的提问、模拟参数和工具返回值发给它使用的模型。请使用假设本金，勿输入账户信息或密钥。工具不打开个人数据库、行情缓存库或系统密钥库，不读取自选、持仓、资金、简报或个人费率，不调用内置 AI、调度、提醒或交易。该限制只适用于这三个工具，请另行检查客户端自身的文件和终端权限。
+
+### 接入和停用
+
+在含有 `stocktrade_mcp.py` 的源码目录使用 Python 3.12 创建独立环境。仅接入 MCP 时可以跳过桌面依赖和前端构建。
+
+macOS · Apple Silicon
+
+```bash
+python3 -m venv .venv-mcp
+.venv-mcp/bin/python -m pip install -r requirements-mcp.txt
+.venv-mcp/bin/python -B -m unittest -v test_mcp
+```
+
+Windows · x64（PowerShell）
+
+```powershell
+py -3.12 -m venv .venv-mcp
+.\.venv-mcp\Scripts\python.exe -m pip install -r requirements-mcp.txt
+.\.venv-mcp\Scripts\python.exe -B -m unittest -v test_mcp
+```
+
+在支持本地 `stdio` 的客户端添加名为 `stocktrade` 的服务器。以下为使用 `mcpServers` 的客户端配置示例。请替换两个绝对路径，已有其他服务器时只合并 `stocktrade` 条目。
+
+```json
+{
+  "mcpServers": {
+    "stocktrade": {
+      "command": "/path/to/StockTrade/.venv-mcp/bin/python",
+      "args": ["-B", "/path/to/StockTrade/stocktrade_mcp.py"]
+    }
+  }
+}
+```
+
+Windows 可将 `command` 改为 `C:/StockTrade/.venv-mcp/Scripts/python.exe`，脚本路径改为 `C:/StockTrade/stocktrade_mcp.py`。路径含空格时仍将脚本作为一个参数。客户端若用配置表单，请分别填写命令和两个参数。重连后应仅看到下表三个工具。若启动失败，先用上面的测试命令检查 Python 环境和协议连接。直接运行脚本会等待客户端输入。停用时在客户端断开并移除这条配置即可。
+
+### 可用工具
+
+证券代码使用六位数字与大写市场后缀 `.SH`、`.SZ` 或 `.BJ`。例如 `000001.SH` 为上证指数，`000001.SZ` 为平安银行。时间均为北京时间。
+
+| 工具 | 调用参数示例 | 阅读结果时注意 |
+| --- | --- | --- |
+| `get_quotes` | `{"codes":["000001.SH","000001.SZ","510300.SH"]}` | 每次 1–20 个代码，按原顺序去重。逐项查看价格单位、涨跌幅、来源、报价时间和时效。缺失项价格为 `null`，参考、过期、延迟或待确认报价不能当作实时价格。 |
+| `get_daily_bars` | `{"code":"000001.SZ","count":20}` | 默认 20 根，最多 180 根。日期升序，仅保留已收盘且有成交的日线。价格为元或指数点，成交量为手。核对复权方式、目标收盘日、实际根数、数量差额 `shortfall` 和区间内缺失日期 `missing_dates`。 |
+| `run_backtest` | `{"code":"600036.SH","kind":"ma","fast":5,"slow":20,"period":120,"initial_yuan":100000,"slip_bps":5}` | 仅支持沪深主板股票。除代码外均可省略，示例为默认值。将 `ma` 换为 `breakout` 比较区间突破。查看首笔成交、策略收益、买入持有基准、最大回撤、累计费用及成交次数。 |
+
+**回测口径。** 短窗口 2–40 天，长窗口 5–100 天，短窗口须更小。模拟本金 100 元至 1 亿元，最多两位小数。每边滑点 0–100 个基点（1 个基点为万分之一）。采用示例费率，佣金每边万分之三且最低 5 元，另计双向十万分之一及卖出万分之五。基准从首日开盘持有到末日收盘，不扣费。期末未平仓部分按收盘估值。
+
+**比较前先核对样本。** 回测可请求 20–160 个交易日。预热期为长窗口天数，突破策略再多一天。数据源可用长度有限，预热后至少 20 天才计算。优先比较来源、复权方式、起止日期和 `actual_period` 一致的结果。若 `shortfall` 大于 0，请缩短区间重新比较。预热期或回测区间缺少已收盘日线时返回缺失日期，不给出收益。免费数据可能延迟，历史模拟无法保证未来表现。
+
+**跨年与断网。** 内置日历覆盖 2026 年。其他年份按需通过 BaoStock 补查上年和当年，校验通过后仅缓存在当前进程中。最近收盘日无法确认时，报价仅供参考，日线与回测返回 `calendar_unknown`。行情源均不可用时不会读取桌面缓存补数。工具失败时请检查 `error` 和 `message`。
+
+试用时可以问 AI「请比较 000001.SH 和 000001.SZ 的最新报价与最近 20 根日线，说明缺口和计价单位。再对 000001.SZ 用相同模拟本金和滑点分别回测双均线、区间突破，先确认区间可比，再解释两者的收益和回撤。」
 
 ## 排查与打包
 
@@ -170,7 +250,9 @@ open dist/StockTrade.app
 | 入口 | 职责 |
 | --- | --- |
 | [main.py](main.py) · [controller.py](controller.py) | PySide6 桌面窗口、托盘、界面通信与定时调度 |
+| [stocktrade_mcp.py](stocktrade_mcp.py) · [test_mcp.py](test_mcp.py) | 外部 AI 的独立只读入口、参数校验和离线回归 |
 | [market.py](market.py) | 行情获取、交易日历和数据时效检查 |
+| [chart_formula.py](chart_formula.py) · [PriceChart.vue](ui/PriceChart.vue) | 本地公式校验、按日线计算及图表绘制 |
 | [reports.py](reports.py) | 计划测算、条件复核、模型配置和接口适配 |
 | [research.py](research.py) | 公开资讯、评分、行业轮动、诊断和结构化研究判断 |
 | [strategy.py](strategy.py) | 方向追踪、模拟账本和历史回测 |

@@ -11,9 +11,10 @@ import market
 import reports
 import research
 import strategy
+from chart_formula import evaluate
 from storage import dump
 
-APP_VERSION = "0.8.1"
+APP_VERSION = "0.9.0"
 
 
 class Desk(QObject):
@@ -35,6 +36,7 @@ class Desk(QObject):
         self.pending = set()
         self.tasks = {}
         self.focus = market.INDICES[0]
+        self.chart_rows = []
         self.tick_time = 0
         self.last_state = ""
         self.warning = ""
@@ -74,7 +76,7 @@ class Desk(QObject):
         for q in qs.values():
             q["quality"] = market.quality(q,at,self.calendar)
             q["cached"] = self.received.get(q["code"])!=q["received"]
-        return dict(version=APP_VERSION,config=self.cfg,at=at.isoformat(timespec="seconds"),
+        return dict(version=APP_VERSION,config=self.cfg,chartDefaults=reports.CHART_COLORS,at=at.isoformat(timespec="seconds"),
                     templates=reports.presets(),manual=reports.MANUAL,
                     phase=market.phase(at,self.calendar),indices=market.INDICES,
                     quotes=qs,watch=watched,alerts=self.db.alerts(),study=self.today(at,watched),
@@ -264,11 +266,33 @@ class Desk(QObject):
         self.db.cache(key,chart)
         return True
 
+    def show_chart(self,chart):
+        # 只用界面实际收到的这份日线，后台同步更新缓存不改变当前公式样本。
+        self.chart_rows = chart["rows"]
+        self.result.emit("chart",dump(chart))
+
+    @Slot(str,result=str)
+    def evaluateLines(self,payload):
+        # 草稿预览与正式绘图共用计算，结果不写行情缓存，也不进入模型上下文。
+        try:
+            expressions = json.loads(payload)
+        except ValueError:
+            return "[]"
+        if not isinstance(expressions,list) or len(expressions)>6:
+            return "[]"
+        result = []
+        for expression in expressions:
+            try:
+                result.append(dict(values=evaluate(expression,self.chart_rows)))
+            except ValueError as exc:
+                result.append(dict(values=[],error=str(exc)))
+        return dump(result)
+
     def load_chart(self,raw):
         code = market.code_of(raw)
         self.focus = code
         cache = self.db.cached("chart."+code)
-        self.result.emit("chart",dump(dict(cache,cached=True) if cache else dict(code=code,rows=[],mode="",time="")))
+        self.show_chart(dict(cache,cached=True) if cache else dict(code=code,rows=[],mode="",time=""))
         def work():
             quote = market.quotes([code],calendar=self.calendar)
             try:
@@ -281,7 +305,7 @@ class Desk(QObject):
             self.receive_quotes([code],quote)
             saved = chart and self.save_chart(chart)
             if self.focus == code and saved:
-                self.result.emit("chart",dump(chart))
+                self.show_chart(chart)
             if self.focus == code and not quote:
                 self.notice.emit("未取到最新报价，请核对市场、代码或网络","error")
             elif self.focus == code and not saved:

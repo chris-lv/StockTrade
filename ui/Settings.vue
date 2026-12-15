@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import { Save, KeyRound, CalendarDays, DatabaseBackup, CircleHelp, Check, Clock3, Plus, Trash2 } from 'lucide-vue-next'
-import { config as cfg,state as st,send,working,toast,type ScheduleSlot } from './core'
+import { config as cfg,state as st,chart,send,working,toast,type ScheduleSlot,type LineResult } from './core'
+import PriceChart from './PriceChart.vue'
 const props=defineProps<{initial:string}>()
-const tab=ref(props.initial==='ai'?'AI 服务':'定时简报')
+const tab=ref(props.initial==='ai'?'AI 服务':props.initial==='chart'?'图表与配色':'定时简报')
 const vendor=computed(()=>cfg.value?.provider||'local')
 const profile=computed(()=>cfg.value?.profiles[vendor.value])
 function choose(id:string){
@@ -12,7 +13,37 @@ function choose(id:string){
   cfg.value.provider=id
   cfg.value.trackBrief=cfg.value.cloudSchedule=cfg.value.shareWatch=cfg.value.sharePositions=false
 }
-const tabs=['定时简报','操作计划','AI 服务','行情与数据']
+const tabs=['定时简报','操作计划','图表与配色','AI 服务','行情与数据']
+const appearance=computed(()=>cfg.value!.chartStyle)
+const palette=computed(()=>appearance.value.colors)
+const swatches={rise:'上涨',fall:'下跌',close:'收盘线',ma5:'MA5',ma10:'MA10',ma20:'MA20',strategy:'策略收益',benchmark:'持有基准'}
+const current=computed(()=>chart.value?.code||'000001.SH')
+const preview=ref<LineResult[]>([])
+const examples=computed(()=>[
+  ['水平线',String(chart.value?.rows.at(-1)?.[2]??'')],
+  ['上轨','MA(CLOSE,20)*1.05'],['下轨','MA(CLOSE,20)*0.95'],
+  ['前高','REF(HHV(HIGH,20),1)'],['前低','REF(LLV(LOW,20),1)'],['EMA12','EMA(CLOSE,12)']
+])
+function setDirection(reverse:boolean){
+  const {rise,fall}=st.value!.chartDefaults
+  palette.value.rise=reverse?fall:rise
+  palette.value.fall=reverse?rise:fall
+}
+function resetColors(){
+  appearance.value.colors={...st.value!.chartDefaults}
+  appearance.value.follow=true
+}
+function addLine(label='自定义线',expression='MA(CLOSE,60)'){
+  const lines=appearance.value.lines
+  if(lines.length>=6)return
+  let name=label
+  for(let i=2;lines.some(d=>d.name===name);i++)name=label+i
+  // 水平价位默认只在当前标的上绘制，避免切换证券后破坏纵轴比例。
+  const colors=['#087eaa','#d06c28','#774fc0','#a03d73','#278948','#435d78']
+  const color=colors.find(c=>!lines.some(l=>l.color===c))||colors[lines.length]
+  lines.push({name,expression,color,code:current.value,enabled:true})
+  nextTick(()=>document.querySelector<HTMLInputElement>('.formula-row:last-child .expression')?.focus())
+}
 const detail=ref(''),removing=ref('')
 const active=computed(()=>cfg.value?.slots.find(s=>s.id===detail.value)||cfg.value?.slots[0])
 const nameInput=ref<HTMLInputElement>()
@@ -83,6 +114,10 @@ function restoreSlots(){
 }
 function save(){
   if(!cfg.value)return
+  if(palette.value.rise===palette.value.fall){
+    tab.value='图表与配色'
+    return toast('请为上涨和下跌选择不同的颜色','error')
+  }
   const bad=cfg.value.slots.find(s=>!s.time||!s.name.trim()||!s.prompt.trim()||
     !Number.isInteger(s.limit)||s.limit<80||s.limit>600)
   if(bad){
@@ -105,7 +140,7 @@ function reset(){
 </script>
 <template>
  <template v-if="st && cfg">
-  <div class="between">
+  <div class="between wrap">
     <div class="tabs"><button v-for="t in tabs" :key="t" :class="{active:t===tab}" @click="tab=t">{{t}}</button></div>
     <div class="row">
       <button class="plain" v-if="dirty" @click="reset">放弃改动</button>
@@ -205,6 +240,58 @@ function reset(){
     </section>
     <div class="tip"><CircleHelp :size="17"/>本地计划用六只行业 ETF、主板样本和有效的日线池筛选。缺少报价或资金时会提示观望。资金、风险参数与记账明细不随简报发送。</div>
   </template>
+  <template v-if="tab==='图表与配色'">
+    <div class="appearance lift">
+      <section class="panel palette">
+        <div class="between"><h2>图表配色</h2><button class="text" @click="resetColors">恢复默认配色</button></div>
+        <div class="segment">
+          <button v-for="(label,i) in ['红涨绿跌','绿涨红跌']" :key="label"
+            :class="{active:palette.rise===(i?st.chartDefaults.fall:st.chartDefaults.rise)&&palette.fall===(i?st.chartDefaults.rise:st.chartDefaults.fall)}"
+            @click="setDirection(i===1)">{{label}}</button>
+        </div>
+        <div class="swatches">
+          <label v-for="(label,k) in swatches" :key="k" :title="palette[k]">
+            <input type="color" v-model="palette[k]" :aria-label="label+'颜色'" @input="k==='close'&&(appearance.follow=false)"/>
+            {{label}}
+          </label>
+        </div>
+        <label class="row"><input type="checkbox" v-model="appearance.follow"/>收盘线跟随区间涨跌</label>
+        <p class="small">涨跌色同步应用到 K 线、成交量、行情和盈亏。选择收盘线颜色可改用固定色。</p>
+      </section>
+      <PriceChart :preview="appearance" @evaluated="preview=$event"/>
+    </div>
+    <section class="panel stack tight lift">
+      <div class="between wrap">
+        <div class="row"><h2>公式线</h2><span class="badge">{{appearance.lines.length}} / 6</span></div>
+        <button class="soft" :disabled="appearance.lines.length>=6" @click="addLine()"><Plus :size="15"/>新增公式线</button>
+      </div>
+      <div class="row wrap presets">
+        <span class="muted small">从示例添加</span>
+        <button v-for="[label,expr] in examples" :key="label" class="plain" :disabled="appearance.lines.length>=6"
+          :title="expr||'请输入水平价位'" @click="addLine(label,expr)">{{label}}</button>
+      </div>
+      <div v-if="appearance.lines.length" class="formula-list">
+        <div v-for="(d,i) in appearance.lines" :key="i" class="formula-row">
+          <input type="checkbox" role="switch" v-model="d.enabled" :aria-label="'启用第 '+(i+1)+' 条线'"/>
+          <input type="color" v-model="d.color" :aria-label="'第 '+(i+1)+' 条线颜色'"/>
+          <input v-model="d.name" aria-label="公式名称" maxlength="16" placeholder="名称"/>
+          <input v-model="d.expression" class="expression" aria-label="公式" maxlength="120" spellcheck="false"
+            :aria-invalid="!!preview[i]?.error" placeholder="如 MA(C,20)*1.05"/>
+          <select v-model="d.code" aria-label="生效范围">
+            <option :value="current">{{current}}</option>
+            <option v-if="d.code&&d.code!==current" :value="d.code">{{d.code}}</option>
+            <option value="">所有证券</option>
+          </select>
+          <button class="icon" title="移除公式线" :aria-label="'移除'+d.name" @click="appearance.lines.splice(i,1)"><Trash2 :size="16"/></button>
+          <small v-if="preview[i]?.error" class="warn" role="alert">{{preview[i].error}}</small>
+          <small v-else-if="d.enabled&&d.code&&d.code!==current" class="muted">仅在 {{d.code}} 上显示</small>
+          <small v-else-if="d.enabled&&preview[i]&&preview[i].values.at(-1)==null" class="muted">末日无有效值，请检查样本长度和除数。</small>
+        </div>
+      </div>
+      <p>输入数值画水平线，或用开、高、低、收（O、H、L、C）和四则运算组合。支持 MA 均线、EMA 指数均线、HHV 最高、LLV 最低、REF 向前引用，周期 1–180 根。用 REF(HHV(H,20),1) 可取此前 20 根的最高价，不含当天。</p>
+      <p>虚线按图中已有日线计算，盘中末根可能变化。仅保存在本机，不发送给模型，也不参与提醒或回测。预览满意后请点击「保存设置」。</p>
+    </section>
+  </template>
   <template v-if="tab==='AI 服务'">
     <section class="panel stack">
       <div class="between"><h2>模型服务</h2><span class="badge">切换服务会关闭定时 AI 与信息共享</span></div>
@@ -230,7 +317,7 @@ function reset(){
         </div>
         <label v-if="vendor==='qwen'">百炼业务空间 ID（北京）<input v-model.trim="profile.workspace" maxlength="63" placeholder="留空使用原北京地域公共域名"/></label>
         <p v-if="vendor==='ollama'">先启动本机 Ollama，填写已安装的模型名称。仅连接 127.0.0.1:11434，不发送密钥。是否转发数据取决于本机服务及所选模型。</p>
-        <p v-else>密钥通过独立系统窗口录入并立即生效，可选存到系统密钥库。模型名称、参数支持与费用以服务商为准。温度越低，输出通常越稳定。</p>
+        <p v-else>密钥在独立窗口录入，可选存入系统密钥库。首次读取成功后，本次运行会在内存中复用。完全退出后清空，重启时系统可能再次询问。模型参数与费用以服务商为准。</p>
         <div class="tip"><CircleHelp :size="17"/>简报默认只发送指数、行业样本、要求和问题。研究页按需发送所选标的公开数据、公告标题与问题。下方共享开关只用于简报。</div>
         <div class="between fieldrow"><div><h3>追踪简报方向</h3><p>AI 简报附带最多 3 只公开日线候选或行业 ETF，记录未来 5 个交易日的判断。沿用同次调用，可能增加用量。格式不合格时不计入。</p></div>
           <input type="checkbox" role="switch" v-model="cfg.trackBrief" aria-label="追踪简报方向"/></div>
@@ -263,3 +350,22 @@ function reset(){
   </template>
  </template>
 </template>
+<style scoped>
+.appearance{display:grid;grid-template-columns:minmax(315px,34%) minmax(0,1fr);gap:16px}
+.palette{display:flex;flex-direction:column;gap:16px}
+.palette .segment button{flex:1;height:31px;font-size:13px}
+.swatches{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 6px}
+.swatches label{display:flex;flex-direction:row;gap:6px;align-items:center;cursor:pointer;white-space:nowrap}
+.appearance input[type=color],.formula-row input[type=color]{width:30px;height:30px;flex:none;cursor:pointer;border-radius:9px;padding:3px}
+input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+input[type=color]::-webkit-color-swatch{border:0;border-radius:5px}
+.appearance :deep(.chart){min-height:208px}
+.appearance :deep(.legends){gap:6px 14px}
+.presets .plain{padding:5px 11px;border:1px solid var(--border);border-radius:18px;font-size:12px}
+.presets .plain:hover{background:var(--mint);color:var(--teal)}
+.formula-row{display:grid;align-items:center;grid-template-columns:38px 30px minmax(100px,1fr) minmax(200px,3fr) 130px 32px;gap:6px 12px;border-top:1px solid var(--border);padding:12px 0}
+.formula-row .expression{font-family:ui-monospace,Consolas,monospace}
+.formula-row [aria-invalid=true]{border-color:#ca5944}
+.formula-row small{grid-column:4/-1}
+@media(max-width:1220px){.appearance{grid-template-columns:326px minmax(0,1fr);gap:12px}.swatches label{font-size:12px}}
+</style>

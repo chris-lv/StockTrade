@@ -114,7 +114,7 @@ onMounted(()=>{
         <button class="sector" v-for="(r,i) in feeds.rotation.rows" :key="r.code" @click="diagnose(r.code)" :title="(r.source||'腾讯行情')+' · 前五日 '+pct(r.previous)">
           <div class="between"><b>{{i+1}}　{{r.name}}</b><small>{{r.move===0?'持平':r.move>0?'↑ '+r.move:'↓ '+(-r.move)}}</small></div>
           <LinePlot :values="r.series" :label="r.name+'近期走势'" :class="tone(r.twenty)"/>
-          <div class="heat"><span v-for="(v,n) in [r.one,r.five,r.twenty]" :key="n" :class="tone(v)" :style="{backgroundColor:'rgb('+(v>0?'217 69 84':'10 137 102')+' / '+Math.min(.21,.05+Math.abs(v)*.015)+')'}"><small>{{[1,5,20][n]}} 日</small>{{pct(v)}}</span></div>
+          <div class="heat"><span v-for="(v,n) in [r.one,r.five,r.twenty]" :key="n" :class="tone(v)" :style="{backgroundColor:'color-mix(in srgb,currentColor '+Math.min(21,5+Math.abs(v)*1.5)+'%,transparent)'}"><small>{{[1,5,20][n]}} 日</small>{{pct(v)}}</span></div>
         </button>
       </div>
       <div v-else class="empty"><p>对比银行、证券、医药、半导体、新能源车和酒类 ETF 的涨跌及排名。</p><button class="primary" :disabled="working('feeds')" @click="update">获取轮动与资讯</button></div>
