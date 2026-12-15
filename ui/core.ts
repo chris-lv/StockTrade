@@ -28,6 +28,12 @@ export type ChartData = {
   code:string, mode:string, time:string, source?:string, cached?:boolean, issue?:string,
   rows: [string,number,number,number,number,number][]
 }
+export type FormulaLine = {name:string,expression:string,color:string,enabled:boolean,code:string}
+export type LineResult = {values:(number|null)[],error?:string}
+export type ChartStyle = {
+  follow:boolean, lines:FormulaLine[],
+  colors:Record<'rise'|'fall'|'ma5'|'ma10'|'ma20'|'close'|'strategy'|'benchmark',string>
+}
 type PlanItem = {
   code:string,name:string,unit:string,price:number,qty:number,side:'buy'|'hold',low?:number,high?:number,
   stop:number,gain:number,trim?:number,reason:string,budget?:number,risk?:number
@@ -47,6 +53,7 @@ export type ScheduleSlot = {
   id:string, kind:string, name:string, time:string, enabled:boolean, prompt:string, limit:number
 }
 export type Setting = {
+  chartStyle:ChartStyle,
   auto:boolean, interval:number, notify:boolean, schedule:boolean, grace:number,
   startCheck:boolean, closeCheck:boolean, autoCalendar:boolean, dailyBackup:boolean, cooldown:number,
   plan:{risk:number,single:number,total:number,stop:number,gain:number,commission:number,minimum:number},
@@ -56,6 +63,7 @@ export type Setting = {
   slots:ScheduleSlot[]
 }
 export type State = {
+  chartDefaults:ChartStyle['colors'],
   version:string, study:LiveStudy|null, calendarNeed:boolean, lastBackup:string,
   poolDay:string, poolTarget:string|null, syncNote:string,
   at:string, phase:string, config:Setting, templates:ScheduleSlot[], manual:ScheduleSlot,
@@ -71,6 +79,7 @@ export type Pool = {
   industries:{standard:string,name:string,pct:number,count:number,up:number}[]
 }
 type Bridge = {
+  evaluateLines:(raw:string,done:(value:string)=>void)=>void,
   command:(name:string,data:string)=>void,
   state:{connect:(f:(raw:string)=>void)=>void},
   result:{connect:(f:(name:string,raw:string)=>void)=>void},
@@ -95,6 +104,9 @@ export function toast(message:string,kind='info'){
 }
 export function send(name:string,data:unknown={}){
   bridge?.command(name,JSON.stringify(data))
+}
+export function evaluateLines(expressions:string[],done:(results:LineResult[])=>void){
+  bridge.evaluateLines(JSON.stringify(expressions),raw=>done(JSON.parse(raw)))
 }
 export function setupBridge(receive:(name:string)=>void) {
   if(typeof qt==='undefined' || typeof QWebChannel==='undefined'){

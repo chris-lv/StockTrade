@@ -4,7 +4,7 @@
 
 StockTrade 把行情、自选、持仓和交易日简报放在一个桌面窗口里。账户数据保存在本机 SQLite 数据库中，无需部署服务端。行情查询需要联网，生成本地简报无需 API Key。
 
-使用外部 AI 的用户可以[从源码接入只读研究工具](#外部-ai-只读研究mcp)，查询公开报价和已收盘日线，或比较两种策略。下方 v0.8.1 桌面安装包不含此入口。
+**v0.9.0** 支持[自定义图表配色与公式线](#图表配色与公式线)。同一服务商首次读取密钥成功后，本次运行可复用授权。外部 AI 可通过[独立的 MCP 入口](#外部-ai-只读研究mcp)查询公开行情、已收盘日线和策略回测。
 
 > 应用不连接券商，也不会下单。价格区间、数量和止盈止损线是根据行情快照与个人参数计算的参考值。数据可能延迟，实际资金、持仓和可卖数量请以券商记录为准。
 
@@ -14,15 +14,17 @@ StockTrade 把行情、自选、持仓和交易日简报放在一个桌面窗口
 
 | 版本 | macOS · Apple Silicon | Windows · x64 | 文件校验 |
 | --- | --- | --- | --- |
+| [v0.9.0](https://github.com/chris-lv/StockTrade/releases/tag/v0.9.0) | [下载 DMG](https://github.com/chris-lv/StockTrade/releases/download/v0.9.0/StockTrade-0.9.0-macOS-arm64.dmg) | [下载 ZIP](https://github.com/chris-lv/StockTrade/releases/download/v0.9.0/StockTrade-0.9.0-Windows-x64.zip) | [SHA256SUMS.txt](https://github.com/chris-lv/StockTrade/releases/download/v0.9.0/SHA256SUMS.txt) |
 | [v0.8.1](https://github.com/chris-lv/StockTrade/releases/tag/v0.8.1) | [下载 DMG](https://github.com/chris-lv/StockTrade/releases/download/v0.8.1/StockTrade-0.8.1-macOS-arm64.dmg) | [下载 ZIP](https://github.com/chris-lv/StockTrade/releases/download/v0.8.1/StockTrade-0.8.1-Windows-x64.zip) | [SHA256SUMS.txt](https://github.com/chris-lv/StockTrade/releases/download/v0.8.1/SHA256SUMS.txt) |
 
 - **Mac**　适用于 M 系列芯片。打开磁盘映像，将 `StockTrade.app` 拖到「应用程序」。
 - **Windows**　将便携包完整解压到一个新目录，双击 `StockTrade\StockTrade.exe`。请保留旁边的 `_internal` 文件夹。
 - **升级**　先在「偏好设置 → 行情与数据」备份并退出旧版，再替换应用。账户库与安装目录分开存放。
+- **外部 AI**　桌面包不含 MCP 启动程序。请单独下载 [v0.9.0 源码 ZIP](https://github.com/chris-lv/StockTrade/archive/refs/tags/v0.9.0.zip)，解压后按[接入步骤](#接入和停用)配置。仅使用桌面功能无需安装 Python。
 
 桌面包未使用开发者证书签名，Mac 版也未经过 Apple 公证。系统可能提示无法验证开发者。请确认下载来源，并核对文件的 SHA-256 校验值。校验不一致时请勿运行。
 
-在下载目录中，macOS 可执行 `shasum -a 256 StockTrade-0.8.1-macOS-arm64.dmg`，Windows PowerShell 可执行 `Get-FileHash .\StockTrade-0.8.1-Windows-x64.zip -Algorithm SHA256`。将结果与上表文件中的同名记录比较。
+在下载目录中，macOS 可执行 `shasum -a 256 StockTrade-0.9.0-macOS-arm64.dmg`，Windows PowerShell 可执行 `Get-FileHash .\StockTrade-0.9.0-Windows-x64.zip -Algorithm SHA256`。将结果与对应版本校验文件中的同名记录比较。
 
 ## 从源码启动
 
@@ -51,6 +53,27 @@ python main.py
 2. 在「条件选股 → 盘后日线池」点击「同步最近日线」。同步完成后可按行业、涨幅、成交额和换手率筛选。日线未发布时仍可生成简报，过期日线不会参与新候选筛选。
 3. 在「市场总览」点击「生成计划」，选择简报时段，再点击「生成本地简报」。在「研究简报」查看当时的行情和计算依据，回到首页查看最新计划的复核状态。
 4. 需要测算数量时，在「自选与持仓 → 仓位设置」录入本金和可用资金，再到「偏好设置 → 操作计划」核对风险预算、仓位上限和费用。保存后重新生成计划，历史简报保持原样。
+
+## 图表配色与公式线
+
+在「市场总览」或「行情详情」点击图表右上角的调节按钮，或进入「偏好设置 → 图表与配色」。右侧用当前标的的日线预览。点击「保存设置」后应用到工作台，离开前也可以选择「放弃改动」。
+
+- **涨跌色**　可切换红涨绿跌、绿涨红跌，或点击色块分别选择颜色。K 线、成交量柱、行情涨跌和盈亏同步切换。K 线及柱子比较当日收盘与开盘，报价涨跌幅比较最新价与昨收，方向可能不同。
+- **曲线**　分别设置 MA5、MA10、MA20、策略收益与持有基准。收盘线默认跟随所选区间的涨跌，选择颜色后改用固定色。恢复默认配色会保留自定义公式线。
+- **公式线**　点击示例或「新增公式线」，填写名称、公式、颜色及生效范围。默认只显示在当前证券上，也可以选择所有证券。最多保存 6 条，每条可以单独停用或移除。K 线及价格走势图都用虚线显示，指向某一天可以查看对应数值。
+
+| 想画的线 | 公式 |
+| --- | --- |
+| 价格为 12.50 的水平线 | `12.50` |
+| 20 日均线上方 5% | `MA(CLOSE,20)*1.05` |
+| 12 日指数移动平均线 | `EMA(C,12)` |
+| 此前 20 根日线的最高价，不含当天 | `REF(HHV(H,20),1)` |
+| 最近 10 根日线的最低价，含当天 | `LLV(LOW,10)` |
+| 当日高低价中点 | `(H+L)/2` |
+
+开、高、低、收可写为 `OPEN`、`HIGH`、`LOW`、`CLOSE` 或首字母，大小写均可。支持四则运算、括号及表内函数，周期为 1–180 的正整数。每条公式最多 120 个字符。EMA 用首个完整窗口的均值起算。样本不足、除零或计算无效时留空。
+
+公式先按当前标的已取得的日线顺序计算，再截取图中区间。周期按实际行数计算，停牌或缺失日期不会自动补齐，盘中末根日线可能变化。水平线的单位与图中价格或指数点数一致，请注意复权方式。公式和配色只保存在本机偏好中，不发送给模型，不参与提醒和回测。
 
 ## 仓位与记账
 
@@ -138,6 +161,8 @@ python main.py
 | [Ollama](https://docs.ollama.com/api/chat) | 自行启动本机服务并准备模型。只请求 `127.0.0.1:11434`，不携带密钥。数据是否离开设备还取决于所选模型和本机服务配置。 |
 
 云端密钥通过独立窗口录入，可仅保留在当前会话或存入系统密钥库。请勿在模型名、问题和提示词中填写密钥。切换服务商会关闭定时 AI、简报方向追踪和附带自选、持仓的选项，请按需重新开启。模型调用可能产生费用，失败后不自动重试。
+
+同一服务商首次从系统密钥库读取成功后，StockTrade 在本次运行的内存中复用密钥，手动解读、定时简报和研究请求共享本次授权。拒绝或取消读取后可以重试。关闭窗口后若程序仍在托盘运行，会话仍然有效。完全退出后内存缓存失效，重启时系统可能再次询问。如果在系统密钥库中更换或移除了密钥，请完全退出后重新启动，或在「AI 服务」中重新配置。
 
 简报默认只附带指数、行业样本、报告要求和用户问题。附带自选行情、持仓盈亏与风险需分别开启。研究页模型调用仅发送选中标的的公开数据、个股诊断的公告标题和问题，不发送账户余额、持仓成本、模拟账本或资金评分。分享「脱敏摘要」前，请核对预览中的可选字段。
 
@@ -227,6 +252,7 @@ open dist/StockTrade.app
 | [main.py](main.py) · [controller.py](controller.py) | PySide6 桌面窗口、托盘、界面通信与定时调度 |
 | [stocktrade_mcp.py](stocktrade_mcp.py) · [test_mcp.py](test_mcp.py) | 外部 AI 的独立只读入口、参数校验和离线回归 |
 | [market.py](market.py) | 行情获取、交易日历和数据时效检查 |
+| [chart_formula.py](chart_formula.py) · [PriceChart.vue](ui/PriceChart.vue) | 本地公式校验、按日线计算及图表绘制 |
 | [reports.py](reports.py) | 计划测算、条件复核、模型配置和接口适配 |
 | [research.py](research.py) | 公开资讯、评分、行业轮动、诊断和结构化研究判断 |
 | [strategy.py](strategy.py) | 方向追踪、模拟账本和历史回测 |

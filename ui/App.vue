@@ -222,7 +222,9 @@ onUnmounted(()=>window.removeEventListener('keydown',key))
 </script>
 
 <template>
- <div class="app" v-if="st">
+ <div class="app" v-if="st" :style="{'--rise':st.config.chartStyle.colors.rise,'--fall':st.config.chartStyle.colors.fall,
+   '--strategy-line':st.config.chartStyle.colors.strategy,'--benchmark-line':st.config.chartStyle.colors.benchmark,
+   '--close-line':st.config.chartStyle.follow?'var(--teal)':st.config.chartStyle.colors.close}">
   <aside>
     <div class="brand"><div class="logo"><ChartCandlestick :size="23" :stroke-width="2.3"/></div>StockTrade</div>
     <nav>
@@ -299,7 +301,7 @@ onUnmounted(()=>window.removeEventListener('keydown',key))
           </button>
         </div>
         <div class="dashboard">
-          <PriceChart/>
+          <PriceChart @settings="nav('settings','chart')"/>
           <article class="panel timeline">
             <div class="between"><h2 class="row"><Clock3 :size="17"/>交易日简报</h2><button class="icon" @click="nav('settings')" title="定时设置"><SlidersHorizontal :size="17"/></button></div>
             <p class="small muted">{{st.config.schedule?'已启用 '+enabledCount+' 个时段':'自动生成未开启'}} · 北京时间</p>
@@ -346,7 +348,7 @@ onUnmounted(()=>window.removeEventListener('keydown',key))
             <button class="primary" :disabled="!selected" @click="editor(focusWatch)"><Star :size="15"/>{{focusWatch?'编辑持仓与提醒':'加入自选'}}</button>
           </div>
         </div>
-        <div class="dashboard detail"><PriceChart/>
+        <div class="dashboard detail"><PriceChart @settings="nav('settings','chart')"/>
           <article class="panel stack">
             <h2 class="row"><Radio :size="17"/>行情快照</h2>
             <template v-if="selected">
