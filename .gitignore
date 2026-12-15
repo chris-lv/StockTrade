@@ -1,4 +1,5 @@
 .venv/
+.venv-mcp/
 node_modules/
 web/
 dist/

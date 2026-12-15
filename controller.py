@@ -13,7 +13,7 @@ import research
 import strategy
 from storage import dump
 
-APP_VERSION = "0.8.1"
+APP_VERSION = "0.9.0"
 
 
 class Desk(QObject):
