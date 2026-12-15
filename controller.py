@@ -13,7 +13,7 @@ import research
 import strategy
 from storage import dump
 
-APP_VERSION = "0.8.0"
+APP_VERSION = "0.8.1"
 
 
 class Desk(QObject):
@@ -42,6 +42,7 @@ class Desk(QObject):
         self.pool_day = store.cached("pool.screen",{}).get("day","")
         self.study = store.latest_study()
         self.fresh = {}
+        self.received = {}
         self.samples = {}
         self.minute_slot = None
         self.pool_view = "screen"
@@ -72,6 +73,7 @@ class Desk(QObject):
         watched = self.db.positions(at.date())
         for q in qs.values():
             q["quality"] = market.quality(q,at,self.calendar)
+            q["cached"] = self.received.get(q["code"])!=q["received"]
         return dict(version=APP_VERSION,config=self.cfg,at=at.isoformat(timespec="seconds"),
                     templates=reports.presets(),manual=reports.MANUAL,
                     phase=market.phase(at,self.calendar),indices=market.INDICES,
@@ -227,10 +229,19 @@ class Desk(QObject):
         if self.cfg["notify"]:
             self.notify.emit(title,body[:120])
 
-    def receive_quotes(self, data):
+    def receive_quotes(self, codes, data):
         for message in self.db.accept(data,market.now(),self.calendar):
             self.inform("StockTrade · 条件提醒",message)
             self.notice.emit(message,"info")
+        # 请求可能乱序完成。只将本次真正写入的快照标为新取，缓存不参加本轮信号计算。
+        accepted = {c:q for c,q in data.items() if q==self.db.cached(c)}
+        for c in codes:
+            if c in accepted:
+                self.received[c] = accepted[c]["received"]
+            elif c not in data:
+                self.received.pop(c,None)
+                self.fresh.pop(c,None)
+        return accepted
 
     def refresh(self):
         if "quotes" in self.busy:
@@ -238,37 +249,43 @@ class Desk(QObject):
         self.tick_time = monotonic()
         codes = self.codes()
         def done(data):
-            self.receive_quotes(data)
-            self.fresh = {c:q for c,q in data.items() if q==self.db.cached(c)}
+            self.fresh = self.receive_quotes(codes,data)
             self.review_quotes(market.now())
-            self.warning = (f"{len(codes)-len(data)} 项行情缺失，保留历史快照" if len(data)<len(codes) else "")
+            missing = len(codes)-len(self.fresh)
+            self.warning = f"{missing} 项行情未更新，保留已有快照" if missing else ""
             if not data:
                 self.warning = "行情源未返回数据，显示本地缓存，相关提醒暂停"
-        self.launch("quotes",lambda:market.quotes(codes), done, lambda msg:done({}))
+        self.launch("quotes",lambda:market.quotes(codes,calendar=self.calendar), done, lambda msg:done({}))
+
+    def save_chart(self,chart):
+        key = "chart."+chart["code"]
+        if not market.prefer_chart(chart,self.db.cached(key)):
+            return False
+        self.db.cache(key,chart)
+        return True
 
     def load_chart(self,raw):
         code = market.code_of(raw)
         self.focus = code
         cache = self.db.cached("chart."+code)
-        self.result.emit("chart",dump(cache or dict(code=code,rows=[],mode="",time="")))
+        self.result.emit("chart",dump(dict(cache,cached=True) if cache else dict(code=code,rows=[],mode="",time="")))
         def work():
-            quote = market.quotes([code])
+            quote = market.quotes([code],calendar=self.calendar)
             try:
-                chart = market.candles(code)
+                chart = market.candles(code,self.calendar)
             except Exception:
                 chart = None
             return quote,chart
         def ready(pair):
             quote,chart = pair
-            self.receive_quotes(quote)
-            if chart:
-                self.db.cache("chart."+code, chart)
-                if self.focus == code:
-                    self.result.emit("chart",dump(chart))
+            self.receive_quotes([code],quote)
+            saved = chart and self.save_chart(chart)
+            if self.focus == code and saved:
+                self.result.emit("chart",dump(chart))
             if self.focus == code and not quote:
                 self.notice.emit("未取到最新报价，请核对市场、代码或网络","error")
-            elif self.focus == code and not chart:
-                self.notice.emit("日线暂不可用，保留已有数据","info")
+            elif self.focus == code and not saved:
+                self.notice.emit("日线未更新，保留已有数据","info")
         self.launch("chart."+code,work,ready)
 
     def pool(self,kind,data=None):
@@ -279,7 +296,8 @@ class Desk(QObject):
                 if data["day"]<self.pool_day:
                     raise ValueError("保留已同步的较新日线")
                 self.pool_day = data["day"]
-            data.update(source="BaoStock" if kind=="screen" else "腾讯行情",
+            source = "BaoStock" if kind=="screen" else "、".join(sorted({q["source"] for q in data["rows"]}))
+            data.update(source=source,
                         fetched=market.now().isoformat(timespec="seconds"))
             self.db.cache("pool."+kind,data)
             if kind=="screen" and self.lab_open:
@@ -298,7 +316,7 @@ class Desk(QObject):
                 if r["code"] not in codes:
                     codes.append(r["code"])
             def sample():
-                return dict(market.liquid_sample(codes),reference=daily.get("day",""))
+                return dict(market.liquid_sample(codes,self.calendar),reference=daily.get("day",""))
             self.launch("liquid",sample,lambda d:self.pool(kind,d))
             return
         if kind not in ("calendar","screen"):
@@ -338,14 +356,14 @@ class Desk(QObject):
             *[w["code"] for w in self.db.watchlist()]]))
         def work():
             # 先补上一个交易日的公开样本，再取快照，减少等待造成的报价过期。
-            baseline = market.sector_baseline(days,cached)
-            return market.quotes(codes),baseline
+            baseline = market.sector_baseline(days,cached,self.calendar)
+            return market.quotes(codes,calendar=self.calendar),baseline
         def ready(result):
             data,baseline = result
             self.pending.discard(key)
             if baseline and baseline!=cached:
                 self.db.cache("sector.baseline",baseline)
-            self.receive_quotes(data)
+            data = self.receive_quotes(codes,data)
             at = market.now()
             if key and (not self.cfg["schedule"] or cfg is not self.cfg or not key.startswith(str(at.date()))):
                 return
@@ -417,7 +435,7 @@ class Desk(QObject):
         def ready(data):
             self.db.cache("lab.public",data)
             self.result.emit("feeds",dump(data))
-        self.launch("feeds",lambda:research.refresh_public(day,cached),ready)
+        self.launch("feeds",lambda:research.refresh_public(day,cached,self.calendar),ready)
 
     def diagnose(self, raw):
         if "diagnose" in self.busy:
@@ -440,7 +458,7 @@ class Desk(QObject):
                 self.db.cache("lab.events",events)
             self.ranking()
             self.result.emit("diagnosis",dump(data))
-        self.launch("diagnose",lambda:research.diagnosis(code,day,cached),ready)
+        self.launch("diagnose",lambda:research.diagnosis(code,day,cached,self.calendar),ready)
 
     def analyze(self, req):
         cfg = self.cfg
@@ -455,7 +473,8 @@ class Desk(QObject):
         if req["kind"]=="stock":
             code = market.code_of(req["code"])
             detail = self.db.cached("lab.stock."+code,{})
-            if (code!=self.research_focus or "diagnose" in self.busy or detail.get("bars",{}).get("day")!=day):
+            if (code!=self.research_focus or "diagnose" in self.busy or "bars" in detail.get("failed",[])
+                    or detail.get("bars",{}).get("day")!=day or detail["bars"].get("issue")):
                 raise ValueError("请先更新该标的已收盘日线")
             row = ranked["selected"] if ranked["day"]==day else None
             targets = [row or dict(code=code,name=detail.get("quote",{}).get("name",code),
@@ -501,11 +520,10 @@ class Desk(QObject):
             self.notice.emit("暂无需要更新的日线，请检查交易日和到期时间","info")
             return
         def ready(data):
-            for c,chart in data.items():
-                self.db.cache("chart."+c,chart)
+            updated = sum(self.save_chart(chart) for chart in data.values())
             self.show_review()
-            self.notice.emit(f"日线更新 {len(data)} / {len(pending)}，未完成项保留原记录","info")
-        self.launch("review",lambda:strategy.fetch_charts(pending),ready)
+            self.notice.emit(f"日线更新 {updated} / {len(pending)}，未完成项保留原记录","info")
+        self.launch("review",lambda:strategy.fetch_charts(pending,self.calendar),ready)
 
     def show_paper(self, refresh=False):
         book = self.db.setting("lab.paper")
@@ -515,10 +533,12 @@ class Desk(QObject):
         show(self.db.cached("lab.quotes",{}))
         if refresh and codes:
             def ready(data):
-                self.db.cache("lab.quotes",{**self.db.cached("lab.quotes",{}),**data})
+                old = self.db.cached("lab.quotes",{})
+                data = {c:q for c,q in data.items() if c not in old or q["time"]>=old[c]["time"]}
+                self.db.cache("lab.quotes",{**old,**data})
                 self.show_paper()
                 self.notice.emit(f"更新 {len(data)} / {len(codes)} 只模拟持仓报价","info")
-            self.launch("paper",lambda:market.quotes(codes),ready)
+            self.launch("paper",lambda:market.quotes(codes,calendar=self.calendar),ready)
 
     def paper(self, req):
         book = self.db.setting("lab.paper")
@@ -539,18 +559,20 @@ class Desk(QObject):
         cached = self.db.cached("chart."+code)
         def work():
             try:
-                chart = market.candles(code)
+                chart = market.candles(code,self.calendar)
             except Exception:
+                chart = None
+            if not market.prefer_chart(chart,cached):
                 chart = None
             if not chart and not cached:
                 raise ValueError("暂无回测所需日线")
-            return chart,strategy.backtest(args,chart or cached,day,plan)
+            return chart,strategy.backtest(args,chart or cached,day,plan,self.calendar)
         def ready(pair):
             chart,result = pair
             if chart:
-                self.db.cache("chart."+code,chart)
+                self.save_chart(chart)
             self.result.emit("backtest",dump(dict(result,cached=not chart)))
-        self.launch("backtest",work,ready)
+        self.launch("backtest",work,ready,lambda msg:self.result.emit("backtestIssue",dump(msg)))
 
     @Slot(str,str)
     def command(self,action,payload):

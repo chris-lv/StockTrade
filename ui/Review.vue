@@ -2,7 +2,7 @@
 import {computed,onMounted,ref,watch} from 'vue'
 import {RefreshCw,ArrowRight,FlaskConical,Wallet,Play,History} from 'lucide-vue-next'
 import {state as st,send,working,fmt,money,pct,price,ratio,tone,stamp,signedMoney} from './core'
-import {review,paper,backtest as result,type Sample} from './lab'
+import {review,paper,backtest as result,backtestIssue,type Sample} from './lab'
 import LinePlot from './LinePlot.vue'
 const props=defineProps<{initial:string}>()
 const emit=defineEmits<{navigate:[id:string,code?:string]}>()
@@ -23,6 +23,13 @@ const summary=computed(()=>{
   return {total:eligible.length,rates:[measure(1),measure(5)]}
 })
 const last=computed(()=>result.value?.curve.at(-1))
+function runTest(){
+  if(working('backtest'))return
+  // 新请求被日线校验拦截时，不保留上一次的收益曲线。
+  result.value=undefined
+  backtestIssue.value=''
+  send('backtest',options.value)
+}
 const isStock=(c:string)=>/^(60[0135]\d{3}\.SH|00[0123]\d{3}\.SZ)$/.test(c)
 const test=(code:string)=>{options.value.code=code;tab.value=2}
 const simulate=(code:string)=>{form.value.code=code;form.value.price='';tab.value=1}
@@ -72,6 +79,7 @@ onMounted(()=>send('review'))
        <div class="between wrap"><b>{{selected.code}} · {{selected.source}}</b><div class="row" v-if="isStock(selected.code)">
          <button class="text" @click="simulate(selected.code)">模拟记账</button><button class="text" @click="test(selected.code)">历史回测</button></div></div>
        <p>{{selected.reason}}</p>
+       <p v-if="selected.outcome?.source">追踪日线 · {{selected.outcome.source}}</p>
        <p v-if="selected.side!=='ai'">{{selected.window}}　{{selected.low?'区间 '+price(selected.low)+'–'+price(selected.high):''}}　止损 {{price(selected.stop)}}　止盈 {{price(selected.gain)}}　参考数量 {{selected.qty}}</p>
        <p>记录价 {{price(selected.price)}}　{{selected.when?'判断或提醒 '+stamp(selected.when):'未记录到提醒'}}　{{selected.outcome?.day?'基准 '+selected.outcome.day+' 开盘 '+selected.outcome.base+' 元 · '+selected.outcome.mode:''}}　{{selected.outcome?.adverse!=null?'5 日最低相对开盘 '+pct(selected.outcome.adverse):''}}</p>
      </div>
@@ -103,7 +111,7 @@ onMounted(()=>send('review'))
        <div class="lab-scroll"><table><thead><tr><th>证券</th><th>持有 / 可卖</th><th>总成本</th><th>估计市值</th><th>浮盈亏</th><th>报价时间</th></tr></thead>
          <tbody><tr v-for="p in paper.positions" :key="p.code" @click="form.code=p.code;form.side='sell';form.price=''">
            <td>{{p.code}}</td><td>{{p.qty}} / {{p.free}}</td><td>{{money(p.cost)}}</td><td>{{money(p.value)}}</td>
-           <td>{{signedMoney(p.value!=null?p.value-p.cost:null)}}</td><td>{{stamp(p.quote)}}</td>
+           <td>{{signedMoney(p.value!=null?p.value-p.cost:null)}}</td><td>{{stamp(p.quote)}}<small>{{p.source}}</small></td>
          </tr></tbody>
        </table></div>
      </section>
@@ -117,7 +125,7 @@ onMounted(()=>send('review'))
    </template>
  </template>
  <template v-if="tab===2">
-   <form class="panel stack lift" @submit.prevent="send('backtest',options)">
+   <form class="panel stack lift" @submit.prevent="runTest">
      <div class="between wrap"><h2 class="row"><FlaskConical :size="18"/>单股策略实验</h2>
        <div class="segment"><button type="button" :class="{active:options.kind==='ma'}" @click="options.kind='ma'">双均线</button>
        <button type="button" :class="{active:options.kind==='breakout'}" @click="options.kind='breakout'">区间突破</button></div></div>
@@ -132,11 +140,13 @@ onMounted(()=>send('review'))
      <div class="between wrap"><p>{{options.kind==='ma'?'短期均价高于长期均价时持有，否则空仓。':'收盘突破此前长窗口最高价买入，跌破此前短窗口最低价卖出。'}}<br>收盘判断，次日开盘模拟成交。滑点模拟成交价向不利方向偏移。</p>
        <button type="submit" class="primary" :disabled="working('backtest')"><Play :size="15"/>{{working('backtest')?'回测中…':'运行回测'}}</button></div>
    </form>
+   <div class="tip warn" v-if="backtestIssue" role="alert">回测未运行 · {{backtestIssue}}</div>
    <template v-if="result&&last">
      <div class="tip warn" v-if="result.cached||last.day!==st?.poolTarget">使用{{result.cached?'本地缓存':'可用日线'}}，截止日 {{last.day}}。</div>
      <section class="panel stack lift">
        <div class="between wrap"><h2>{{result.args.code}} · {{result.args.kind==='ma'?'双均线':'区间突破'}} {{result.args.fast}} / {{result.args.slow}}</h2>
-       <p>{{result.curve[0].day}} 至 {{last.day}} · {{result.curve.length}} 根 {{result.mode}} 日线</p></div>
+       <p>{{result.source}} · {{result.curve[0].day}} 至 {{last.day}} · {{result.curve.length}} 根 {{result.mode}} 日线</p></div>
+       <p>交易日连续性已核对，包含计算首个信号所需的前 {{result.warmup}} 个交易日。</p>
        <div class="lab-numbers">
          <div><small>策略收益</small><strong :class="tone(last.value)">{{pct(last.value)}}</strong></div>
          <div><small>持有涨跌</small><strong :class="tone(last.base)">{{pct(last.base)}}</strong></div>
@@ -155,7 +165,7 @@ onMounted(()=>send('review'))
        <p v-else>本区间无成交，请核对信号条件和整手资金。</p>
      </section>
    </template>
-   <div class="tip">使用腾讯近期日线，预热均线后按可用长度计算。每次用可用现金整手买入或全部卖出。未模拟排队、停牌期间资金占用及真实分红到账，历史结果不代表未来表现。</div>
+   <div class="tip">仅使用单一来源的已收盘日线。剔除预热期后按可用长度计算，交易日缺失时暂停回测。每次用可用现金整手买入或全部卖出。未模拟排队及真实分红到账，历史结果不代表未来表现。</div>
  </template>
  <template v-if="tab===3">
    <section class="panel empty" v-if="!review?.history.length"><History :size="30"/><h2>暂无 AI 研究记录</h2><p>这里保留最近 60 次选股比较与个股诊断。一般简报在「研究简报」查看。</p></section>

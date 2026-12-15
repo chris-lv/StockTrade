@@ -259,7 +259,7 @@ function reset(){
       <div class="between fieldrow"><div><h3>个人数据库备份</h3><p>{{st.location}}<br>备份文件位于 backups 子目录，包含自选、持仓和报告。请保护好这些本地文件。</p></div>
         <button class="secondary" @click="send('backup')"><DatabaseBackup :size="16"/>立即备份</button></div>
     </section>
-    <div class="tip">腾讯行情提供按需快照与日线，BaoStock 提供盘后筛选数据。请求会携带证券代码，公共数据可能延迟或中断，仅供个人研究。</div>
+    <div class="tip">优先使用腾讯行情。快照缺失、异常或延迟时向东方财富查询对应证券，日线缺失或不连续时尝试整组切换。连续竞价中超过 60 秒的报价标为延迟。BaoStock 提供盘后筛选数据。请求携带证券代码，仅供个人研究。</div>
   </template>
  </template>
 </template>

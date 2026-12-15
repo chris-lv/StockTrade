@@ -93,13 +93,14 @@ def change(rows, span):
         return round((rows[-1][2]/rows[-1-span][2]-1)*100,2)
 
 
-def rotation(day):
+def rotation(day, calendar=None):
     def load(code):
         try:
-            rows = completed(market.candles(code),day)
-            if len(rows)<21 or rows[-1][0]!=day:
+            chart = market.candles(code,calendar)
+            rows = completed(chart,day)
+            if len(rows)<21 or market.daily_issue(rows[-21:],day,calendar or {}):
                 return None
-            return dict(code=code,name=market.SECTORS[code][0],one=change(rows,1),five=change(rows,5),
+            return dict(code=code,source=chart["source"],name=market.SECTORS[code][0],one=change(rows,1),five=change(rows,5),
                         twenty=change(rows,20),previous=change(rows[:-5],5),
                         series=[r[2] for r in rows[-21:]])
         except Exception:
@@ -115,8 +116,8 @@ def rotation(day):
     return dict(rows=rows,day=day)
 
 
-def refresh_public(day, cached):
-    loaders = dict(news=lambda:feed("news"), notices=lambda:feed("notices"), rotation=lambda:rotation(day))
+def refresh_public(day, cached, calendar=None):
+    loaders = dict(news=lambda:feed("news"), notices=lambda:feed("notices"), rotation=lambda:rotation(day,calendar))
     result = dict(cached,failed=[])
     with ThreadPoolExecutor(3) as pool:
         jobs = {k:pool.submit(fn) for k,fn in loaders.items()}
@@ -128,7 +129,7 @@ def refresh_public(day, cached):
     return result
 
 
-def chart_summary(chart, day):
+def chart_summary(chart, day, calendar=None):
     rows = completed(chart,day)
     if not rows:
         raise ValueError("暂无已收盘日线")
@@ -140,23 +141,29 @@ def chart_summary(chart, day):
     recent = rows[-20:]
     volume = mean(r[5] for r in rows[-6:-1]) if len(rows)>=6 else None
     return dict(day=rows[-1][0],close=close,mode=chart["mode"],ma=ma,trend=trend,
+                source=chart.get("source","腾讯行情"),issue=market.daily_issue(rows[-60:],day,calendar or {}),
                 five=change(rows,5),twenty=change(rows,20),low=min(r[4] for r in recent),
                 high=max(r[3] for r in recent),vol=round(rows[-1][5]/volume,2) if volume else None,
                 series=[r[2] for r in rows[-60:]])
 
 
-def diagnosis(code, day, cached):
+def diagnosis(code, day, cached, calendar=None):
     result = dict(cached,code=code,failed=[])
     with ThreadPoolExecutor(3) as pool:
-        jobs = {"bars":pool.submit(market.candles,code), "notices":pool.submit(feed,"notices",code),
-                "quote":pool.submit(market.quotes,[code])}
+        jobs = {"bars":pool.submit(market.candles,code,calendar), "notices":pool.submit(feed,"notices",code),
+                "quote":pool.submit(market.quotes,[code],calendar=calendar)}
         for k,future in jobs.items():
             try:
                 value = future.result()
                 if k=="bars":
-                    value = chart_summary(value,day)
+                    value = chart_summary(value,day,calendar)
+                    if value["day"]<cached.get(k,{}).get("day",""):
+                        raise ValueError("日线早于缓存")
                 elif k=="quote":
                     value = value[code]
+                    if value["time"]<cached.get(k,{}).get("time",""):
+                        raise ValueError("报价早于缓存")
+                    value["quality"] = market.quality(value,market.now(),calendar or {})
                 result[k] = value
             except Exception:
                 result["failed"].append(k)

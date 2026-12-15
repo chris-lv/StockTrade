@@ -12,7 +12,7 @@ import Research from './Research.vue'
 import Review from './Review.vue'
 import {
   state as st, send, setupBridge, chart, labels, notice, toast, selected, working, fmt, signed,
-  price, pct, amount, tone, stamp, dateText, delta, type Watched,
+  price, pct, amount, tone, stamp, dateText, delta, quoteStatus, type Watched,
   holdings, overview, editFunds, previewFunds, money, signedMoney, ratio, operations, movementPreview
 } from './core'
 const pages=[
@@ -31,6 +31,14 @@ const scheduled=computed(()=>st.value?.config.slots||[])
 const enabledCount=computed(()=>scheduled.value.filter(s=>s.enabled).length)
 const selectedSlot=computed(()=>scheduled.value.find(s=>s.id===slot.value)||st.value?.manual)
 const q=computed(()=>st.value!.quotes)
+const coverage=computed(()=>{
+  const counts=new Map<string,number>()
+  for(const item of Object.values(q.value)){
+    const label=item.cached?'本地缓存':item.source
+    counts.set(label,(counts.get(label)||0)+1)
+  }
+  return [...counts].map(([source,n])=>source+' '+n).join(' · ')
+})
 const done=computed(()=>new Set(st.value?.reports.map(r=>r.task_key).filter(Boolean)))
 const unread=computed(()=>st.value?.alerts.filter(a=>!a.seen).length||0)
 const items=computed(()=>st.value?.watch||[])
@@ -269,13 +277,14 @@ onUnmounted(()=>window.removeEventListener('keydown',key))
               <div v-else><b>可卖参考 {{r.available}} {{r.unit}}</b><small>生成时参考价 {{price(r.price)}}</small>
                 <small v-if="r.signal">{{r.available?'触线复核上限 '+r.exitLimit+' '+r.unit:'暂无可卖量'}}</small></div>
               <div>止损 {{price(r.stop)}}<small>止盈 {{price(r.gain)}}</small></div>
-              <div :class="{trigger:r.signal}">{{r.status}}<small>现价 {{price(q[r.code]?.price)}} · {{q[r.code]?.quality||'缺失'}}</small></div>
+              <div :class="{trigger:r.signal}">{{r.status}}<small>现价 {{price(q[r.code]?.price)}} · {{quoteStatus(q[r.code])}}</small></div>
               <button class="text" @click="send('track',{id:plan.id,code:r.code,ignore:!r.ignored})">{{r.ignored?'恢复':'忽略'}}</button>
             </div>
             <p v-if="plan.items.length" class="small">数量为生成时估算。候选须在区间内保持 5 分钟且较前 5 分钟放量，人工核对后再决定。仅提醒，不下单。</p>
           </template>
           <p v-else class="plan-note">生成简报后，这里显示持仓风险线、候选区间和复核状态。{{funds?'按已录入的资金和风险预算估算数量。':'在「仓位与资金」录入本金和可用余额后可测算数量。'}}</p>
           <div class="row wrap small muted plan-data">
+            <span v-if="coverage" title="当前指数、自选及计划标的的快照数量">快照来源　{{coverage}}</span>
             <button class="text" @click="nav('screen')">日线池 {{st.poolDay||'未同步'}} <ChevronRight :size="14"/></button>
             <span v-if="st.poolDay!==st.poolTarget">目标 {{st.poolTarget||'待核对日历'}} · {{working('bao')?'同步中':st.syncNote||'未齐，旧日线不参与新计划'}}</span>
             <button v-if="st.calendarNeed" class="text" @click="nav('settings')">日历至 {{st.calendarEnd}} · 后续待核对</button>
@@ -285,7 +294,8 @@ onUnmounted(()=>window.removeEventListener('keydown',key))
           <button v-for="c in st.indices" :key="c" class="index" :class="{picked:chart?.code===c}" @click="send('chart',{code:c})">
             <div class="between"><h3>{{q[c]?.name||labels[c]}}</h3><span class="tiny muted">{{c}}</span></div>
             <div class="between"><strong>{{price(q[c]?.price)}}</strong><b class="change" :class="tone(q[c]?.pct)">{{pct(q[c]?.pct)}}</b></div>
-            <div class="between tiny muted"><span>{{q[c]?.quality||'读取中'}} {{q[c]?.time.slice(11,19)}}</span><span>额 {{amount(q[c]?.amount)}}</span></div>
+            <div class="between tiny muted wrap"><span>{{q[c]?.source||'—'}} · {{!q[c]&&working('quotes')?'读取中':quoteStatus(q[c])}}</span><span>{{q[c]?.time.slice(11,19)}}</span></div>
+            <div class="between tiny muted"><span>成交额</span><span>{{amount(q[c]?.amount)}}</span></div>
           </button>
         </div>
         <div class="dashboard">
@@ -309,11 +319,11 @@ onUnmounted(()=>window.removeEventListener('keydown',key))
         </div>
         <div class="dashboard lower">
           <article class="panel">
-            <div class="between header"><h2>更多指数</h2><span class="muted small">腾讯行情 · 最近快照</span></div>
+            <div class="between header"><h2>更多指数</h2><span class="muted small">最近快照 · 北京时间</span></div>
             <table><thead><tr><th>指数</th><th>最新点位</th><th>涨跌幅</th><th>成交额</th><th>报价时间</th></tr></thead>
               <tbody><tr v-for="c in Object.keys(labels).slice(4)" :key="c" @click="inspect(c)">
                 <td><b>{{labels[c]}}</b></td><td>{{price(q[c]?.price)}}</td><td :class="tone(q[c]?.pct)">{{pct(q[c]?.pct)}}</td>
-                <td>{{amount(q[c]?.amount)}}</td><td class="muted">{{stamp(q[c]?.time)}}</td>
+                <td>{{amount(q[c]?.amount)}}</td><td class="muted">{{stamp(q[c]?.time)}}<small>{{q[c]?.source}} {{quoteStatus(q[c])}}</small></td>
               </tr></tbody>
             </table>
           </article>
@@ -345,7 +355,7 @@ onUnmounted(()=>window.removeEventListener('keydown',key))
                 <div v-for="(val,key) in {'今开':price(Math.round((selected.open||0)*10000)||null),'昨收':price(selected.prev||null),'最高':price(Math.round((selected.high||0)*10000)||null),'最低':price(Math.round((selected.low||0)*10000)||null),'成交额':amount(selected.amount),'涨跌额':delta(selected)}" :key="key">
                   <p>{{key}}</p><b>{{val}}</b></div>
               </div>
-              <p>{{selected.source}} · {{selected.quality}}<br>报价 {{stamp(selected.time)}}<br>接收 {{stamp(selected.received)}}</p>
+              <p>{{selected.source}} · {{quoteStatus(selected)}}<br>报价 {{stamp(selected.time)}}<br>接收 {{stamp(selected.received)}}</p>
             </template>
             <p v-else>正在查询或暂无有效报价，请核对证券代码。</p>
           </article>
@@ -431,7 +441,7 @@ onUnmounted(()=>window.removeEventListener('keydown',key))
                 {{signed((q[w.code].price-w.cost)*w.shares/10000)}}<small>{{pct((q[w.code].price/w.cost-1)*100)}}</small>
               </td><td v-else>—</td>
               <td>{{price(w.above)}} / {{price(w.below)}}<small v-if="w.loss">亏损 {{w.loss}}%</small></td>
-              <td>{{stamp(q[w.code]?.time)}}<small>{{q[w.code]?.quality}}</small></td>
+              <td>{{stamp(q[w.code]?.time)}}<small>{{q[w.code]?.source}} {{quoteStatus(q[w.code])}}</small></td>
               <td><div class="end gap">
                 <button class="text" @click.stop="record('buy',w)">{{w.shares?'补仓':'建仓'}}</button>
                 <button class="text" v-if="w.shares" @click.stop="record('sell',w)">减仓</button>
@@ -481,7 +491,7 @@ onUnmounted(()=>window.removeEventListener('keydown',key))
             <div class="tip warn" v-if="report.note">{{report.note}}</div>
             <template v-if="report.analysis"><h3 class="row"><Sparkles :size="16"/>AI 研究建议</h3><p class="copy">{{report.analysis}}</p></template>
             <details :open="sections.length===1"><summary>行情、筛选和计算依据</summary><p class="evidence">{{report.context}}</p></details>
-            <p>数据来自腾讯行情、已同步的 BaoStock 日线和本机记录。报告保留生成时的判断，执行前请核对最新行情。</p>
+            <p>报告保留生成时的行情、已同步的 BaoStock 日线和本机记录。执行前请核对报价来源和时间。</p>
           </article>
         </div>
         <article v-else class="panel empty tall">

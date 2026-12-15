@@ -67,7 +67,7 @@ def evaluate(item, chart, calendar, day):
     if days[0] not in bars:
         return dict(note="基准日缺失")
     base = bars[days[0]][1]
-    out = dict(day=days[0],base=base,mode=chart["mode"],note="等待第 5 日")
+    out = dict(day=days[0],base=base,mode=chart["mode"],source=chart.get("source","腾讯行情"),note="等待第 5 日")
     for n in (1,5):
         if len(days)<n:
             out["note"] = "日历待核对"
@@ -98,10 +98,10 @@ def review(items, charts, calendar, day, saved):
     return complete
 
 
-def fetch_charts(codes):
+def fetch_charts(codes,calendar=None):
     def fetch(code):
         try:
-            return market.candles(code)
+            return market.candles(code,calendar)
         except Exception:
             return None
     with ThreadPoolExecutor(4) as pool:
@@ -179,7 +179,7 @@ def valuation(book, quotes, today):
             value = (q["price"]*p["qty"]+50)//100 if q else None
             rows.append(dict(code=code,qty=p["qty"],cost=p["cost"],
                              free=p["qty"]-(p["locked"] if today==p["day"] else 0),
-                             value=value,quote=q["time"] if q else ""))
+                             value=value,quote=q["time"] if q else "",source=q["source"] if q else ""))
     total = book["cash"]+sum(p["value"] for p in rows) if all(p["value"] is not None for p in rows) else None
     return dict(book,positions=rows,history=book["history"][:60],assets=total)
 
@@ -196,12 +196,17 @@ def parameters(req):
     return args
 
 
-def backtest(args, chart, day, plan):
+def backtest(args, chart, day, plan, calendar=None):
     rows = completed(chart,day)
     slow,fast = args["slow"],args["fast"]
-    start = max(slow+int(args["kind"]=="breakout"),len(rows)-args["period"])
+    warmup = slow+int(args["kind"]=="breakout")
+    start = max(warmup,len(rows)-args["period"])
     if len(rows)-start<20:
         raise ValueError("暂无足够的已收盘日线，请缩短长窗口或更换标的")
+    # 突破策略的前一日还要向前取 slow 根，预热期同样不能跳过缺口。
+    issue = market.daily_issue(rows[start-warmup:],day,calendar or {})
+    if issue:
+        raise ValueError(issue)
     cash = initial = peak = args["initial"]
     size = paid = wins = exits = fees = skipped = 0
     drawdown = 0
@@ -257,5 +262,6 @@ def backtest(args, chart, day, plan):
         drawdown = max(drawdown,(1-equity/peak)*100)
         curve.append(dict(day=date_,value=round((equity/initial-1)*100,3),
                           base=round((close/rows[start][1]-1)*100,3)))
-    return dict(args=args,mode=chart["mode"],curve=curve,fees=fees,trades=trades,drawdown=round(drawdown,2),
+    return dict(args=args,mode=chart["mode"],source=chart.get("source","腾讯行情"),warmup=warmup,
+                curve=curve,fees=fees,trades=trades,drawdown=round(drawdown,2),
                 exits=exits,wins=wins,size=size,skipped=skipped,commission=plan["commission"],minimum=plan["minimum"])

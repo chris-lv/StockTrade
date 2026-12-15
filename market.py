@@ -150,6 +150,26 @@ def optional_number(field):
         return None
 
 
+def snapshot(code, name, stamp, received, source, last, prev, op, high, low,
+             volume, amount, turnover, pct):
+    # 两个源的时间均取自交易快照，不能用 HTTP 收到时间代替。
+    price, base = scale(last), scale(prev)
+    volume = decimal_num(volume)
+    high, low, op = map(optional_number, (high,low,op))
+    if (not isinstance(name,str) or not name.strip() or price<=0 or base<0 or volume<0
+            or stamp>received+timedelta(seconds=5) or (amount is not None and amount<0)
+            or (turnover is not None and turnover<0)):
+        raise ValueError("行情字段异常")
+    if volume and (not high or not low or not op or not 0<low<=price/10000<=high
+                   or not low<=op<=high):
+        raise ValueError("行情区间异常")
+    if base and pct is not None and abs((price/base-1)*100-pct)>.15:
+        raise ValueError("涨跌幅与昨收不符")
+    return dict(code=code,name=name.strip()[:40],price=price,prev=base,pct=pct if base else None,
+                open=op,high=high,low=low,amount=amount,turnover=turnover,traded=volume>0,
+                time=stamp.isoformat(),received=received.isoformat(timespec="seconds"),source=source)
+
+
 def parse_quotes(raw, codes, received):
     items = {}
     expected = {symbol(c): c for c in codes}
@@ -159,28 +179,63 @@ def parse_quotes(raw, codes, received):
             continue
         try:
             stamp = datetime.strptime(f[30], "%Y%m%d%H%M%S").replace(tzinfo=ZONE)
-            if stamp > received + timedelta(seconds=5):
-                continue
-            last, prev = scale(f[3]), scale(f[4])
-            if last <= 0 or prev < 0 or not f[1]:
-                continue
             c = expected[key]
-            # 腾讯快照成交额单位万元，价格保留万分之一元，ETF 不做两位小数截断。
-            items[c] = dict(code=c, name=f[1][:40], price=last, prev=prev,
-                pct=optional_number(f[32]) if prev else None, open=optional_number(f[5]),
-                high=optional_number(f[33]), low=optional_number(f[34]),
-                amount=scale(f[37], 10000) if f[37] else None,
-                turnover=optional_number(f[38]), traded=(optional_number(f[6]) or 0) > 0,
-                time=stamp.isoformat(), received=received.isoformat(timespec="seconds"),
-                source="腾讯行情")
+            # 腾讯快照成交额单位为万元。
+            items[c] = snapshot(c,f[1],stamp,received,"腾讯行情",f[3],f[4],f[5],f[33],f[34],
+                                f[6],scale(f[37]) if f[37] else None,
+                                optional_number(f[38]),optional_number(f[32]))
         except (ValueError, OverflowError):
             continue
     return items
 
 
-def quotes(codes, *, diagnose=False):
+def secid(code):
+    # 东方财富将北交所和深市均编码为 0，不能把错误的市场后缀映射为另一只证券。
+    if not code.endswith(".SH") and code_of(code[:6])!=code:
+        raise ValueError("证券市场不匹配")
+    return ("1." if code.endswith(".SH") else "0.")+code[:6]
+
+
+def backup_quotes(http, codes):
+    expected = {}
+    for c in codes:
+        try:
+            expected[secid(c)] = c
+        except ValueError:
+            continue
+    if not expected:
+        return {}
+    r = http.get("https://push2.eastmoney.com/api/qt/ulist.np/get",params={
+        "secids":",".join(expected),"fltt":2,"fields":"f2,f3,f5,f6,f8,f12,f13,f14,f15,f16,f17,f18,f124"})
+    r.raise_for_status()
+    received,items = now(),{}
+    for f in r.json()["data"]["diff"]:
+        try:
+            c = expected[f'{f["f13"]}.{f["f12"]}']
+            stamp = datetime.fromtimestamp(int(f["f124"]),ZONE)
+            # fltt=2 返回元及百分数。缺失的换手率不能按零参与筛选。
+            amount = scale(f["f6"],1) if f.get("f6") not in ("-",None) else None
+            items[c] = snapshot(c,f["f14"],stamp,received,"东方财富",f["f2"],f["f18"],f["f17"],
+                f["f15"],f["f16"],f["f5"],amount,optional_number(f.get("f8")),optional_number(f.get("f3")))
+        except (LookupError,TypeError,ValueError,OverflowError,OSError):
+            continue
+    return items
+
+
+def needs_backup(q, at, calendar):
+    state = quality(q,at,calendar)
+    if state=="参考":
+        try:
+            target = str(historical_day(at,calendar))
+        except ValueError:
+            return False
+        return q["time"][:10]<target or (q["time"][:10]==target and q["time"][11:16]<"15:00")
+    return state not in ("有效","午收","收盘","无成交")
+
+
+def quotes(codes, *, diagnose=False, calendar=None):
     keys = list(dict.fromkeys(code_of(c) for c in codes))
-    result = {}
+    result,error = {},None
     with httpx.Client(timeout=8, trust_env=False) as http:
         for start in range(0, len(keys), 48):
             batch = keys[start:start+48]
@@ -188,32 +243,124 @@ def quotes(codes, *, diagnose=False):
                 r = http.get("https://qt.gtimg.cn/q=" + ",".join(map(symbol, batch)))
                 r.raise_for_status()
                 result.update(parse_quotes(r.content.decode("gb18030", "replace"), batch, now()))
-            except httpx.HTTPError:
-                if diagnose:
-                    raise
-                break
+            except httpx.HTTPError as exc:
+                error = exc
+            at = now()
+            missing = [c for c in batch if needs_backup(result.get(c),at,calendar or {})]
+            if missing:
+                try:
+                    for c,q in backup_quotes(http,missing).items():
+                        if c not in result or q["time"]>result[c]["time"]:
+                            result[c] = q
+                except (httpx.HTTPError,ValueError,LookupError,TypeError) as exc:
+                    error = exc
+    if diagnose and not result and error:
+        raise error
     return result
 
 
-def candles(code):
-    s = symbol(code)
-    r = httpx.get(f"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={s},day,,,180,qfq",
-                  timeout=9, trust_env=False)
-    r.raise_for_status()
-    data = r.json()["data"][s]
-    kind = "qfqday" if data.get("qfqday") else "day"
+def daily_issue(rows, day, calendar):
+    """只核查实际使用的区间。休市可以跨过，停牌、缺数或日历未知不能当作连续成交。"""
+    if not rows:
+        return "暂无已收盘日线"
+    if rows[-1][0]!=day:
+        return f"{day} 收盘日线未齐，最新为 {rows[-1][0]}"
+    expected = date.fromisoformat(rows[0][0])
+    for row in rows:
+        current = date.fromisoformat(row[0])
+        while expected<current:
+            opened = trading_day(expected,calendar)
+            if opened is None:
+                return f"{expected} 日历待核对，请先更新交易日历"
+            if opened:
+                return f"{expected} 日线缺口，可能停牌或数据缺失，请刷新或缩短区间"
+            expected += timedelta(days=1)
+        if trading_day(current,calendar) is None:
+            return f"{current} 日历待核对，请先更新交易日历"
+        if expected!=current or not trading_day(current,calendar) or row[5]<=0:
+            return f"{current} 日线异常或无成交"
+        expected += timedelta(days=1)
+    return ""
+
+
+def daily_rows(raw, at, calendar):
     valid = {}
-    for row in data.get(kind, []):
-        day = date.fromisoformat(row[0])
-        if day > now().date():
+    for row in raw:
+        try:
+            day = date.fromisoformat(row[0])
+            if str(day)!=row[0] or day>at.date() or trading_day(day,calendar) is False:
+                continue
+            op, close, hi, lo, volume = (float(decimal_num(n)) for n in row[1:6])
+        except (ValueError,TypeError,LookupError):
             continue
-        op, close, hi, lo, volume = (float(decimal_num(n)) for n in row[1:6])
         if 0 < lo <= min(op, close) and hi >= max(op, close) and volume >= 0:
-            valid[day] = [row[0], op, close, hi, lo, volume]
+            bar = [row[0], op, close, hi, lo, volume]
+            if day in valid and valid[day]!=bar:
+                raise ValueError("日线重复且价格冲突")
+            valid[day] = bar
     if not valid:
         raise ValueError("暂无可用日线")
-    return dict(code=code, mode="前复权" if kind == "qfqday" else "原始",
-                rows=[valid[k] for k in sorted(valid)], time=now().isoformat(timespec="seconds"))
+    return [valid[k] for k in sorted(valid)]
+
+
+def candles(code, calendar=None):
+    code,at,calendar = code_of(code),now(),calendar or {}
+    try:
+        target = str(historical_day(at,calendar))
+    except ValueError:
+        target = ""
+    best = None
+    # 一整组日线只用一个来源，避免拼接不同复权基准。请求开始时尚未收盘的数据保守处理。
+    for source in ("腾讯行情","东方财富"):
+        try:
+            if source=="腾讯行情":
+                s = symbol(code)
+                url = f"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={s},day,,,180,qfq"
+                r = httpx.get(url,timeout=9,trust_env=False)
+                r.raise_for_status()
+                data = r.json()["data"][s]
+                mode = "前复权" if data.get("qfqday") else "原始"
+                raw = data.get("qfqday") or data["day"]
+            else:
+                key = secid(code)
+                url = ("https://push2his.eastmoney.com/api/qt/stock/kline/get?"
+                       f"secid={key}&klt=101&fqt=1&end=20500101&lmt=180&fields1=f1,f2,f3,f4,f5,f6"
+                       "&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61")
+                r = httpx.get(url,timeout=8,trust_env=False)
+                r.raise_for_status()
+                data = r.json()["data"]
+                if f'{data["market"]}.{data["code"]}'!=key:
+                    continue
+                mode = "前复权"
+                raw = [line.split(",") for line in data["klines"] if isinstance(line,str)]
+            rows = daily_rows(raw,at,calendar)
+            closed = [r for r in rows if r[0]<=target and r[5]>0]
+            issue = daily_issue(closed,target,calendar) if target else "交易日历待更新"
+            chart = dict(code=code,mode=mode,source=source,rows=rows,issue=issue,
+                         time=at.isoformat(timespec="seconds"))
+            if not issue or not target:
+                return chart
+            if not best or rows[-1][0]>best["rows"][-1][0]:
+                best = chart
+        except (httpx.HTTPError,LookupError,TypeError,ValueError,AttributeError):
+            continue
+    if best:
+        return best
+    raise ValueError("暂无可用日线")
+
+
+def prefer_chart(chart, cached):
+    if not chart or not chart.get("rows"):
+        return False
+    if not cached or not cached.get("rows"):
+        return True
+    # 不让迟到的响应或同日残缺数据挤掉较新的完整行情。
+    end,old = chart["rows"][-1][0],cached["rows"][-1][0]
+    if end!=old:
+        return end>old
+    if chart.get("issue") and not cached.get("issue") and len(chart["rows"])<len(cached["rows"]):
+        return False
+    return chart["time"]>=cached.get("time","")
 
 
 def minute_window(series, at):
@@ -285,14 +432,14 @@ def baseline_dates(at, calendar):
     return days
 
 
-def sector_baseline(days, cached):
+def sector_baseline(days, cached, calendar=None):
     if len(days)!=4:
         return {}
     codes = [INDICES[0], *SECTORS]
     changes = cached.get("changes",{}).copy() if cached.get("days")==days else {}
     def change(code):
         try:
-            closes = {r[0]:r[2] for r in candles(code)["rows"]}
+            closes = {r[0]:r[2] for r in candles(code,calendar)["rows"] if r[5]>0}
             if all(d in closes for d in days):
                 return round((closes[days[0]]/closes[days[-1]]-1)*100,2)
         except Exception:
@@ -308,12 +455,14 @@ def sector_baseline(days, cached):
     return dict(days=days,changes=changes)
 
 
-def liquid_sample(codes):
+def liquid_sample(codes,calendar=None):
     """使用日线池成交额靠前的候选进行复核，不称为实时全市场排行。"""
     if not codes:
         raise ValueError("请先同步日线池，或添加自选股票")
-    data = quotes(codes)
+    data = quotes(codes,calendar=calendar)
+    at = now()
     rows = [r for r in data.values() if r["traded"] and r["pct"] is not None
+            and not needs_backup(r,at,calendar or {})
             and r["amount"] and r["high"] and r["low"] and r["turnover"] is not None]
     if not rows:
         raise ValueError("暂无有效候选行情，保留上次复核结果")
