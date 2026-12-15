@@ -5,7 +5,7 @@ import { LineChart, CandlestickChart, BarChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, DataZoomComponent, AxisPointerComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { ChartCandlestick, ChartSpline, RefreshCw } from 'lucide-vue-next'
-import { chart, selected, labels, price, pct, tone, fmt, working, send, stamp, state } from './core'
+import { chart, selected, labels, price, pct, tone, fmt, working, send, stamp } from './core'
 use([LineChart,CandlestickChart,BarChart,GridComponent,TooltipComponent,DataZoomComponent,AxisPointerComponent,CanvasRenderer])
 
 const mode = ref<'line'|'candle'>('candle')
@@ -88,9 +88,11 @@ onBeforeUnmount(()=>{observer?.disconnect();instance?.dispose()})
       <div ref="el" class="canvas"></div>
       <div class="over" v-if="!rows.length">{{ working('chart.'+code)?'正在读取日线…':'暂无日线，可点击刷新重试' }}</div>
     </div>
-    <div class="between tiny muted wrap">
-      <span>腾讯行情 · 日线 {{ chart?.mode }}　{{ rows.at(-1)?.[0] }} {{ rows.at(-1)?.[0]===state?.at.slice(0,10) && (state?.at.slice(11,16)||'')<'15:00'?'（当日未收盘）':'' }}</span>
-      <span>日线获取于 {{ stamp(chart?.time) }} · 独立于实时快照</span>
+    <div class="between tiny muted wrap" v-if="rows.length">
+      <span>{{chart?.source||'腾讯行情'}} · {{chart?.cached?'缓存 · ':''}}{{chart?.mode}}日线　{{rows.at(-1)?.[0]}}
+        {{rows.at(-1)?.[0]===chart?.time.slice(0,10) && (chart?.time.slice(11,16)||'')<'15:00'?'（获取时未收盘）':''}}</span>
+      <span>获取于 {{ stamp(chart?.time) }}</span>
     </div>
+    <p class="tiny warn" v-if="chart?.issue">{{chart.issue}}</p>
   </article>
 </template>

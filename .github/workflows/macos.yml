@@ -1,0 +1,89 @@
+name: macOS Apple Silicon
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/macos.yml'
+      - 'StockTrade.spec'
+
+permissions:
+  contents: read
+
+jobs:
+  dmg:
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          architecture: arm64
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Build embedded frontend and install packaging tools
+        run: |
+          test "$(uname -m)" = arm64
+          npm ci --no-audit --no-fund
+          npm run build
+          python -m pip install -r requirements.txt
+
+      - name: Render the application icon
+        shell: python
+        run: |
+          import sys
+          from pathlib import Path
+          # Actions 的脚本文件位于临时目录，需要从检出目录导入应用图标。
+          sys.path.insert(0,str(Path.cwd()))
+          from main import QApplication, Qt, icon
+          app = QApplication(["StockTrade", "-platform", "offscreen"])
+          original = icon().pixmap(128)
+          folder = Path("StockTrade.iconset")
+          folder.mkdir()
+          for size in (16,32,128,256,512):
+              for scale in (1,2):
+                  suffix = "@2x" if scale == 2 else ""
+                  image = original.scaledToWidth(size*scale,Qt.TransformationMode.SmoothTransformation)
+                  assert image.save(str(folder/f"icon_{size}x{size}{suffix}.png"))
+
+      - name: Package and verify the app
+        id: package
+        run: |
+          mkdir -p .venv
+          iconutil -c icns -o .venv/StockTrade.icns StockTrade.iconset
+          python -m PyInstaller --log-level WARN StockTrade.spec
+          app="dist/StockTrade.app"
+          version=$(python -c 'from controller import APP_VERSION; print(APP_VERSION)')
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
+          test "$(lipo -archs "$app/Contents/MacOS/StockTrade")" = arm64
+          codesign --verify --deep --strict "$app"
+          test -f "$app/Contents/Resources/web/index.html"
+          # 只复制干净构建的程序，保留包内符号链接，不收集用户数据目录。
+          if find "$app" \( -iname '*.db*' -o -iname '*.sqlite*' -o -iname '.env*' -o -iname '*.key' -o -iname '*.p12' -o -iname '*.log' -o -name 'codex-rejected-cas.pem' \) -print | grep -q .; then
+            echo "Unexpected data in app bundle"
+            exit 1
+          fi
+          stage="$RUNNER_TEMP/image"
+          mkdir "$stage"
+          ditto "$app" "$stage/StockTrade.app"
+          ln -s /Applications "$stage/Applications"
+          file="StockTrade-$version-macOS-arm64.dmg"
+          hdiutil create -format UDZO -volname StockTrade -srcfolder "$stage" "$file"
+          hdiutil verify "$file"
+          shasum -a 256 "$file"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.package.outputs.file }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 7

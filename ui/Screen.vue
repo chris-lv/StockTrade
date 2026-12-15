@@ -74,7 +74,7 @@ function reset(){
     <template v-else>
       <table><thead><tr><th>证券</th><th>代码</th><th>价格</th><th>涨跌幅</th><th>成交额</th><th>换手率</th><th>高 / 低</th><th></th></tr></thead>
         <tbody><tr v-for="r in screened.slice((page-1)*30,page*30)" :key="r.code" @click="$emit('inspect',r.code)">
-          <td><b>{{r.name}}</b></td><td class="muted">{{r.code}}</td><td>{{ price(r.price) }}</td>
+          <td><b>{{r.name}}</b><small v-if="type==='liquid'">{{r.source}} {{stamp(r.time)}}</small></td><td class="muted">{{r.code}}</td><td>{{ price(r.price) }}</td>
           <td :class="tone(r.pct)">{{ pct(r.pct) }}</td><td>{{ amount(r.amount) }}</td>
           <td>{{ fmt(r.turnover) }}%</td><td>{{fmt(r.high)}} / {{fmt(r.low)}}</td><td><ArrowRight :size="15"/></td>
         </tr></tbody>

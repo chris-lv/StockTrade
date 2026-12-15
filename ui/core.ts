@@ -4,8 +4,9 @@ import { receiveLab } from './lab'
 export type Quote = {
   code:string, name:string, price:number, prev:number, pct:number|null, open:number|null,
   high:number|null, low:number|null, amount:number|null, turnover:number|null,
-  time:string, received:string, quality:string, source:string, traded:boolean, industry?:string, standard?:string
+  time:string, received:string, quality:string, source:string, traded:boolean, cached?:boolean, industry?:string, standard?:string
 }
+export const quoteStatus=(q?:Quote)=>q?(q.cached?'缓存 · ':'')+q.quality:'缺失'
 export type Watched = {
   code:string, name:string, shares:number, cost:number, above:number|null, below:number|null,
   loss:number|null, groupname:string, sellable:number, manualFree:boolean
@@ -24,7 +25,8 @@ export type Movement={
 }
 export const movementPreview=ref<{seq:number,item?:Movement,error?:string}>()
 export type ChartData = {
-  code:string, mode:string, time:string, rows: [string,number,number,number,number,number][]
+  code:string, mode:string, time:string, source?:string, cached?:boolean, issue?:string,
+  rows: [string,number,number,number,number,number][]
 }
 type PlanItem = {
   code:string,name:string,unit:string,price:number,qty:number,side:'buy'|'hold',low?:number,high?:number,
@@ -144,7 +146,7 @@ export function holdings(rows:Watched[], quotes:Record<string,Quote>){
       missing++
       continue
     }
-    if(!['有效','收盘','午收'].includes(q.quality)) reference++
+    if(q.cached||!['有效','收盘','午收'].includes(q.quality)) reference++
     value+=BigInt(w.shares)*BigInt(q.price)
     cost+=BigInt(w.shares)*BigInt(w.cost)
   }

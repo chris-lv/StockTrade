@@ -589,7 +589,7 @@ def local_report(slot, at, calendar, quotes, watched, cfg, refreshed, question="
         if code not in refreshed:
             label = "缓存·" + label
         pct = "涨跌待核" if q["pct"] is None else f'{q["pct"]:+.2f}%'
-        return f'{q["name"]} {q["price"]/10000:g}（{pct}） {q["time"][5:16].replace("T"," ")} {label}'
+        return f'{q["name"]} {q["price"]/10000:g}（{pct}） {q["time"][5:19].replace("T"," ")} {q["source"]} · {label}'
     public.extend(line(c) for c in INDICES)
     fresh = [quotes[c]["pct"] for c in INDICES if c in refreshed and c in quotes
              and quality(quotes[c],at,calendar) in ("有效","收盘","午收") and quotes[c]["pct"] is not None]
@@ -643,7 +643,7 @@ def local_report(slot, at, calendar, quotes, watched, cfg, refreshed, question="
     summary = "\n\n".join([summary,*actions,sectors])
     samples = [line(c) for c in sorted(set(SECTORS)|{s for _,s in SECTORS.values()}|
                                        set(pool_codes(pool,at,calendar))) if c in quotes]
-    evidence = public + focus + personal + risk + ["", "研究样本 · 腾讯行情"] + samples + [
+    evidence = public + focus + personal + risk + ["", "研究样本 · 报价与来源"] + samples + [
         "", "计算依据",
         "四项指数至少两项上涨，复核强势行业样本及有效日线池成交额前八只主板候选。"
         "仅保留涨幅大于 0 且不超过 4%、成交至少 1 亿、价格在日内区间上半部的品种。"

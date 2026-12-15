@@ -111,7 +111,7 @@ onMounted(()=>{
     <section class="panel stack lift">
       <div class="between wrap"><h2>板块轮动 <small class="muted">{{feeds?.rotation?.day}}</small></h2><p>行业 ETF 样本 · 排名变化对比前一个五日区间</p></div>
       <div class="sectors" v-if="feeds?.rotation">
-        <button class="sector" v-for="(r,i) in feeds.rotation.rows" :key="r.code" @click="diagnose(r.code)" :title="'前五日 '+pct(r.previous)">
+        <button class="sector" v-for="(r,i) in feeds.rotation.rows" :key="r.code" @click="diagnose(r.code)" :title="(r.source||'腾讯行情')+' · 前五日 '+pct(r.previous)">
           <div class="between"><b>{{i+1}}　{{r.name}}</b><small>{{r.move===0?'持平':r.move>0?'↑ '+r.move:'↓ '+(-r.move)}}</small></div>
           <LinePlot :values="r.series" :label="r.name+'近期走势'" :class="tone(r.twenty)"/>
           <div class="heat"><span v-for="(v,n) in [r.one,r.five,r.twenty]" :key="n" :class="tone(v)" :style="{backgroundColor:'rgb('+(v>0?'217 69 84':'10 137 102')+' / '+Math.min(.21,.05+Math.abs(v)*.015)+')'}"><small>{{[1,5,20][n]}} 日</small>{{pct(v)}}</span></div>
@@ -159,16 +159,19 @@ onMounted(()=>{
       <div class="tip warn" v-if="detail.failed.length||bars?.day!==st.poolTarget">{{detail.failed.map(k=>names[k]).join('、')}} 数据未全部更新，请留意各项时间。</div>
       <div class="research-grid lift">
         <section class="panel stack tight">
-          <div class="between wrap"><div><h2>{{heading}} <small class="muted">{{detail.code}}</small></h2><p>最新快照 {{stamp(detail.quote?.time)}}</p></div>
+          <div class="between wrap"><div><h2>{{heading}} <small class="muted">{{detail.code}}</small></h2>
+            <p v-if="detail.quote">{{detail.quote.source}} · 报价 {{stamp(detail.quote.time)}} · {{detail.failed.includes('quote')||working('diagnose')?'缓存':'获取时'+(detail.quote.quality||'仅供参考')}}</p></div>
             <div class="row"><button class="secondary" @click="emit('inspect',detail.code)">行情</button><button v-if="mainBoard(detail.code)" class="soft" @click="emit('navigate','review',detail.code)">策略回测</button></div>
           </div>
           <div class="row" v-if="detail.quote"><strong class="big" :class="tone(detail.quote.pct)">{{price(detail.quote.price)}}</strong><span class="change" :class="tone(detail.quote.pct)">{{pct(detail.quote.pct)}}</span></div>
           <template v-if="bars">
             <LinePlot :values="bars.series" class="trend" label="近期收盘走势"/>
-            <div class="between"><span class="badge">{{bars.trend}}</span><p>{{bars.day}} · {{bars.mode}} · 近 {{bars.series.length}} 日</p></div>
+            <div class="between wrap"><span class="badge" :class="{warn:bars.issue}">{{bars.issue?'日线待核对':bars.trend}}</span>
+              <p>{{bars.source||'腾讯行情'}} · {{detail.failed.includes('bars')||working('diagnose')?'缓存 · ':''}}{{bars.day}} · {{bars.mode}} · 近 {{bars.series.length}} 日</p></div>
             <div class="lab-numbers"><div v-for="(v,i) in bars.ma" :key="i"><small>{{[5,10,20,60][i]}} 日均价</small><b>{{fmt(v,3)}}</b></div></div>
             <p>5 日 {{pct(bars.five)}}　20 日 {{pct(bars.twenty)}}　成交量 / 前 5 日均量 {{fmt(bars.vol)}} 倍</p>
-            <div class="tip">近 20 根日线区间 {{bars.low}} – {{bars.high}} 元。{{bars.trend==='短期偏强'?'关注放量后能否维持在短期均线上方，回落跌破区间低点时重新评估。':'优先观察能否站稳短期均线，若缩量或跌破区间低点，谨慎看待反弹。'}}</div>
+            <div v-if="bars.issue" class="tip warn">{{bars.issue}}。指标仅按现有样本展示。</div>
+            <div v-else class="tip">近 20 根日线区间 {{bars.low}} – {{bars.high}} 元。{{bars.trend==='短期偏强'?'关注放量后能否维持在短期均线上方，回落跌破区间低点时重新评估。':'优先观察能否站稳短期均线，若缩量或跌破区间低点，谨慎看待反弹。'}}</div>
           </template>
         </section>
         <section class="panel stack tight">

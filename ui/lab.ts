@@ -11,30 +11,31 @@ type Rank = {day:string,count:number,universe:number,breadth:number|null,rows:Ra
   industries:Industry[],selected?:Ranked,mix:Record<string,number>,defaults:Record<string,number>}
 type Headline = {title:string,time:string,source:string,url:string,tag:string,code:string}
 type Headlines = {time:string,rows:Headline[]}
-type Rotation = {code:string,name:string,one:number,five:number,twenty:number,previous:number,move:number,series:number[]}
+type Rotation = {code:string,name:string,source?:string,one:number,five:number,twenty:number,previous:number,move:number,series:number[]}
 type Feeds = {failed?:string[],rotation?:{day:string,rows:Rotation[]},news?:Headlines,notices?:Headlines}
 type Diagnosis = {code:string,quote?:Quote,notices?:Headlines,failed:string[],
-  bars?:{day:string,trend:string,ma:(number|null)[],five:number,twenty:number,vol:number,
+  bars?:{day:string,trend:string,source?:string,issue?:string,ma:(number|null)[],five:number,twenty:number,vol:number,
     low:number,high:number,close:number,mode:string,series:number[]}}
 type Judgment = {code:string,name:string,view:string,reason:string,score:number,price:number}
 type Analysis = {id:string,day:string,created:string,title:string,source:string,question:string,
   codes:string[],text:string,items:Judgment[]}
-type Outcome = {day?:string,base?:number,mode?:string,r1?:number,r5?:number,win1?:boolean,win5?:boolean,adverse?:number,note:string}
+type Outcome = {day?:string,base?:number,mode?:string,source?:string,r1?:number,r5?:number,win1?:boolean,win5?:boolean,adverse?:number,note:string}
 export type Sample = Judgment & {id:string,created:string,source:string,title:string,status:string,when:string,eligible:boolean,
   side:string,window?:string,low?:number,high?:number,qty?:number,stop?:number,gain?:number,outcome?:Outcome}
 type Review = {items:Sample[],history:Analysis[],day:string}
 type Paper = {initial:number,cash:number,assets:number|null,revision:number,realized:number,
-  positions:{code:string,qty:number,free:number,value:number|null,cost:number,quote:string}[],
+  positions:{code:string,qty:number,free:number,value:number|null,cost:number,quote:string,source:string}[],
   history:{code:string,created:string,price:number,qty:number,side:string,fees:number,net:number,realized:number|null}[]}
 type Test = {args:{kind:string,code:string,initial:number,fast:number,slow:number,slip:number},fees:number,mode:string,
-  exits:number,wins:number,cached:boolean,size:number,skipped:number,drawdown:number,commission:number,minimum:number,
+  source:string,warmup:number,exits:number,wins:number,cached:boolean,size:number,skipped:number,drawdown:number,commission:number,minimum:number,
   curve:{day:string,value:number,base:number}[],
   trades:{signal:string,day:string,side:string,qty:number,price:number,fees:number,profit:number|null}[]}
 
 export const rank=shallowRef<Rank>(),feeds=shallowRef<Feeds>(),diagnosis=shallowRef<Diagnosis>()
 export const analysis=shallowRef<Analysis>(),review=shallowRef<Review>(),paper=shallowRef<Paper>(),backtest=shallowRef<Test>()
 // 各页结果随请求单独更新，避免大列表跟随行情心跳反复序列化。
-const results={ranking:rank,feeds,diagnosis,analysis,review,paper,backtest}
+export const backtestIssue=shallowRef('')
+const results={ranking:rank,feeds,diagnosis,analysis,review,paper,backtest,backtestIssue}
 export function receiveLab(name:string,raw:string){
   if(Object.hasOwn(results,name))results[name as keyof typeof results].value=JSON.parse(raw)
 }
