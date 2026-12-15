@@ -62,9 +62,10 @@ kbd{font:12px system-ui;line-height:18px;text-align:center;flex:none;width:18px;
 .index{display:flex;flex-direction:column;align-items:stretch;text-align:left;padding:16px 18px;gap:9px;position:relative}
 .index:hover{border-color:#a8cfc3}.index.picked{border-color:#42ad92;box-shadow:0 0 0 1px #42ad92;background:linear-gradient(120deg,#f3fcf9,#fff)}
 .index strong,.metrics strong,.big{font-size:clamp(21px,1.94vw,31px);letter-spacing:-.7px;font-weight:620;line-height:1.25}
-.up{color:var(--red)!important}.down{color:var(--green)!important}.neutral{color:#738898}
+/* 涨跌单独配色，保留未读提醒、错误和品牌色。 */
+.up{color:var(--rise)!important}.down{color:var(--fall)!important}.neutral{color:#738898}
 .change,.badge{font-size:12px;line-height:22px;border-radius:5px;font-weight:550;white-space:nowrap;padding:1px 7px;background:#f0f4f6}
-.change.up{background:#fff0f1}.change.down,.badge{background:var(--mint);color:var(--teal)}
+.change.up,.change.down{background:color-mix(in srgb,currentColor 9%,white)}.badge{background:var(--mint);color:var(--teal)}
 .dashboard{display:grid;grid-template-columns:minmax(0,2.16fr) minmax(267px,1fr);gap:18px}
 .dashboard h2 svg,.stack h3 svg{color:var(--teal)}
 .segment,.tabs{display:flex;align-items:center;gap:2px;background:#f1f4f6;border-radius:8px;padding:3px}

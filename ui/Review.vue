@@ -155,7 +155,7 @@ onMounted(()=>send('review'))
          <div><small>累计费用（元）</small><strong>{{money(result.fees)}}</strong></div>
        </div>
        <LinePlot :values="result.curve.map(x=>x.value)" :base="result.curve.map(x=>x.base)" :days="result.curve.map(x=>x.day)" label="策略与持有涨跌对比"/>
-       <div class="between wrap small"><span>{{result.curve[0].day}}</span><div class="row"><b class="score">━ 策略</b><span class="muted">━ 持有（不计成本）</span></div><span>{{last.day}}</span></div>
+       <div class="between wrap small"><span>{{result.curve[0].day}}</span><div class="row"><b style="color:var(--strategy-line)">━ 策略</b><span style="color:var(--benchmark-line)">━ 持有（不计成本）</span></div><span>{{last.day}}</span></div>
        <p>本金 {{money(result.args.initial)}} 元 · 双向滑点各万分之 {{result.args.slip}} · 佣金万分之 {{result.commission}}，最低 {{result.minimum}} 元 · 高开 ≥ 9.8% 暂缓买入，低开 ≥ 9.8% 暂缓卖出，跳过 {{result.skipped}} 次。期末 {{result.size}} 股按收盘估值，未强制平仓。回撤按每日收盘权益距此前最高值的降幅计算。</p>
      </section>
      <section class="panel stack tight"><h2>模拟成交明细</h2>

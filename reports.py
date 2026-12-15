@@ -4,6 +4,7 @@ import threading
 from datetime import datetime, timedelta
 
 import httpx
+from chart_formula import evaluate
 from market import INDICES, SECTORS, baseline_dates, historical_day, phase, quality, trading_day
 
 PRESETS = (
@@ -68,6 +69,8 @@ def checked_profile(provider, source):
 
 
 PLAN = dict(risk=0.5, single=20, total=70, stop=3, gain=6, commission=3, minimum=5)
+CHART_COLORS = dict(rise="#df4852",fall="#07936c",ma5="#d69424",ma10="#6286dd",ma20="#9966ca",
+                    close="#3074c7",strategy="#06775f",benchmark="#8d9db6")
 OPTIONS = dict(startCheck=True,closeCheck=True,autoCalendar=True,dailyBackup=False,cooldown=15,trackBrief=False)
 MANUAL = dict(id="manual",kind="custom",name="即时简报",time="",enabled=False,limit=150,
               prompt="结合当前市场阶段，概括指数、自选与持仓风险，列出下一步需要核对的条件。")
@@ -80,10 +83,50 @@ def presets():
             for k,n,t,p in PRESETS]
 
 
+def chart_style(raw):
+    # 只保留本地展示字段。颜色用于 CSS 和图表，限定为六位十六进制。
+    if not isinstance(raw,dict) or not isinstance(raw.get("colors",{}),dict):
+        raise ValueError("请核对图表配色")
+    def color(value):
+        if not isinstance(value,str) or not re.fullmatch(r"#[0-9a-fA-F]{6}",value):
+            raise ValueError("请选择有效的图表颜色")
+        return value.lower()
+    colors = {k:color(raw.get("colors",{}).get(k,v)) for k,v in CHART_COLORS.items()}
+    if colors["rise"]==colors["fall"]:
+        raise ValueError("请为上涨和下跌选择不同的颜色")
+    follow,items = raw.get("follow",True),raw.get("lines",[])
+    if type(follow) is not bool or not isinstance(items,list) or len(items)>6:
+        raise ValueError("图表最多支持 6 条自定义线")
+    lines,names = [],{"ma5","ma10","ma20","收盘价","日 k","成交量"}
+    for i,item in enumerate(items,1):
+        if not isinstance(item,dict) or type(item.get("enabled")) is not bool:
+            raise ValueError(f"第 {i} 条线的设置无效")
+        name,code,expr = item.get("name"),item.get("code",""),item.get("expression")
+        if (not isinstance(name,str) or not re.fullmatch(r"[\u4e00-\u9fffA-Za-z0-9 .%()+（）_-]{1,16}",name.strip())
+                or "sk-" in name.lower()
+                or name.strip().lower() in names):
+            raise ValueError(f"第 {i} 条线请填写不重复的名称，最多 16 个字")
+        if not isinstance(code,str) or code and not re.fullmatch(r"[0-9]{6}\.(SH|SZ|BJ)",code):
+            raise ValueError(f"第 {i} 条线的证券代码无效")
+        try:
+            evaluate(expr,[])
+        except ValueError as exc:
+            raise ValueError(f"第 {i} 条线 · {exc}") from None
+        names.add(name.strip().lower())
+        lines.append(dict(name=name.strip(),code=code,expression=expr.strip(),
+                          color=color(item.get("color")),enabled=item["enabled"]))
+    return dict(colors=colors,follow=follow,lines=lines)
+
+
 def configured(saved):
     cfg = defaults()
     cfg.update({k:saved[k] for k in cfg if k in saved})
     cfg["plan"] = {**PLAN, **saved.get("plan",{})}
+    try:
+        cfg["chartStyle"] = chart_style(saved.get("chartStyle",{}))
+    except ValueError:
+        # 旧配置或损坏的显示选项不能阻止工作台打开。
+        cfg["chartStyle"] = chart_style({})
     # 按服务商合并，旧版本的模型名称与定时开关不被新增默认值覆盖。
     cfg["models"] = {k:saved.get("models",{}).get(k,v) for k,v in MODELS.items()}
     cfg["profiles"] = {k:checked_profile(k,saved.get("profiles",{}).get(k,{})) for k in PROVIDERS}
@@ -105,11 +148,12 @@ def defaults():
     return dict(**OPTIONS, auto=False, interval=15, notify=True, schedule=False, grace=10, plan=PLAN.copy(),
                 provider="local", models=MODELS.copy(), profiles={k:profile(k) for k in PROVIDERS},
                 shareWatch=False, sharePositions=False, cloudSchedule=False,
-                slots=presets())
+                slots=presets(),chartStyle=chart_style({}))
 
 
 def validate(user):
     cfg = defaults()
+    cfg["chartStyle"] = chart_style(user.get("chartStyle",{}))
     for key in ("auto","notify","schedule","shareWatch","sharePositions","cloudSchedule"):
         cfg[key] = user.get(key) is True
     for name,value in OPTIONS.items():
@@ -700,7 +744,12 @@ class Keys:
 
     def get(self, vendor):
         with self.lock:
-            return self.session.get(vendor) or self.native().get_password("StockTrade.AI",vendor)
+            # 只在授权成功后复用本次进程的密钥。拒绝或取消仍可重试，不改系统访问权限。
+            if vendor not in self.session:
+                token = self.native().get_password("StockTrade.AI",vendor)
+                if token:
+                    self.session[vendor] = token
+            return self.session.get(vendor)
 
 
 def generate(provider, model, messages, keys, options=None):
