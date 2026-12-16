@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import { Save, KeyRound, CalendarDays, DatabaseBackup, CircleHelp, Check, Clock3, Plus, Trash2 } from 'lucide-vue-next'
-import { config as cfg,state as st,chart,send,working,toast,type ScheduleSlot,type LineResult } from './core'
+import { Save, KeyRound, CalendarDays, DatabaseBackup, CircleHelp, Check, Clock3, Plus, Trash2,
+  Copy, ShieldCheck, MonitorCheck, Radio, LoaderCircle, CircleCheck, TriangleAlert, CircleX } from 'lucide-vue-next'
+import { config as cfg,state as st,chart,send,working,toast,mcpCheck,type ScheduleSlot,type LineResult } from './core'
 import PriceChart from './PriceChart.vue'
 const props=defineProps<{initial:string}>()
-const tab=ref(props.initial==='ai'?'AI 服务':props.initial==='chart'?'图表与配色':'定时简报')
+const tab=ref(props.initial==='ai'?'AI 服务':props.initial==='chart'?'图表与配色':props.initial==='data'?'行情与数据':'定时简报')
 const vendor=computed(()=>cfg.value?.provider||'local')
 const profile=computed(()=>cfg.value?.profiles[vendor.value])
 function choose(id:string){
@@ -13,7 +14,11 @@ function choose(id:string){
   cfg.value.provider=id
   cfg.value.trackBrief=cfg.value.cloudSchedule=cfg.value.shareWatch=cfg.value.sharePositions=false
 }
-const tabs=['定时简报','操作计划','图表与配色','AI 服务','行情与数据']
+const tabs=['定时简报','操作计划','图表与配色','AI 服务','行情与数据','MCP 接入']
+const format=ref<'toml'|'json'>('toml')
+const checkIcons={ok:CircleCheck,warn:TriangleAlert,error:CircleX}
+const checkLabels={ok:'通过',warn:'注意',error:'失败'}
+const coverage=computed(()=>st.value?.calendarEnd==='未确认'?'本年度交易日历未确认':'交易日历覆盖至 '+st.value?.calendarEnd)
 const appearance=computed(()=>cfg.value!.chartStyle)
 const palette=computed(()=>appearance.value.colors)
 const swatches={rise:'上涨',fall:'下跌',close:'收盘线',ma5:'MA5',ma10:'MA10',ma20:'MA20',strategy:'策略收益',benchmark:'持有基准'}
@@ -141,11 +146,12 @@ function reset(){
 <template>
  <template v-if="st && cfg">
   <div class="between wrap">
-    <div class="tabs"><button v-for="t in tabs" :key="t" :class="{active:t===tab}" @click="tab=t">{{t}}</button></div>
-    <div class="row">
+    <div class="tabs"><button v-for="t in tabs" :key="t" :class="{active:t===tab}" :aria-pressed="t===tab" @click="tab=t">{{t}}</button></div>
+    <div class="row" v-if="tab!=='MCP 接入'">
       <button class="plain" v-if="dirty" @click="reset">放弃改动</button>
       <button class="primary" @click="save"><Save :size="15"/>{{dirty?'保存设置':'保存'}}</button>
     </div>
+    <span v-else-if="dirty" class="small muted">其他选项卡的改动尚未保存</span>
   </div>
   <template v-if="tab==='定时简报'">
     <section class="panel">
@@ -211,7 +217,7 @@ function reset(){
         <input type="checkbox" role="switch" aria-label="定时调用 AI" :disabled="vendor==='local'" v-model="cfg.cloudSchedule"/>
       </div>
     </section>
-    <div class="tip"><CalendarDays :size="17"/>已核对的交易日历截至 {{st.calendarEnd}}。周末与休市日跳过，未知年份暂停。{{st.tray?'监控或定时开启后，关窗会收至托盘。':'当前无托盘，关窗会退出。'}}</div>
+    <div class="tip"><CalendarDays :size="17"/>{{coverage}}。周末与休市日跳过，未确认日期暂停。{{st.tray?'监控或定时开启后，关窗会收至托盘。':'当前无托盘，关窗会退出。'}}</div>
   </template>
   <template v-if="tab==='操作计划'">
     <section class="panel stack">
@@ -337,9 +343,10 @@ function reset(){
         <select v-model.number="cfg.interval"><option v-for="s in [5,10,15,30,60]" :key="s" :value="s">{{s}} 秒</option></select></div>
       <div class="between fieldrow"><div><h3>系统桌面通知</h3><p>需要允许系统通知。条件提醒始终留在应用内。</p></div>
         <input type="checkbox" role="switch" v-model="cfg.notify" aria-label="系统通知"/></div>
-      <div class="between fieldrow"><div><h3>更新交易日历</h3><p>当前覆盖至 {{st.calendarEnd}}，从 BaoStock 查询已发布的当年及次年日历。</p></div>
+      <div class="between fieldrow"><div><h3>更新交易日历</h3><p>{{coverage}}<span v-if="st.calendarNext"> · {{st.calendarNext}}</span></p>
+        <p>从 BaoStock 核对全年数据。跨年回测缺少上年日历时，可手动补查。</p></div>
         <button class="secondary" :disabled="working('bao')" @click="send('sync',{kind:'calendar'})"><CalendarDays :size="16"/>{{working('bao')?'正在同步':'更新日历'}}</button></div>
-      <div class="between fieldrow"><div><h3>日历自动补齐</h3><p>未来 45 天覆盖不足时每天自动检查一次。{{st.calendarNeed?'当前后续日期待核对，未确认日期暂停任务。':'近期日历完整。'}}</p></div>
+      <div class="between fieldrow"><div><h3>日历自动补齐</h3><p>过去 31 天到未来 45 天内有缺口时，每天自动检查一次。{{st.calendarNeed?'未确认的日期暂停自动任务。':'近期日历完整。'}}</p></div>
         <input type="checkbox" role="switch" v-model="cfg.autoCalendar" aria-label="日历自动补齐"/></div>
       <div class="between fieldrow"><div><h3>每日自动备份</h3><p>本机每天运行时备份一次。升级时先备份旧账户，不自动清理。{{st.lastBackup?'最近手动或每日备份 '+st.lastBackup.slice(0,19).replace('T',' '):''}}</p></div>
         <input type="checkbox" role="switch" v-model="cfg.dailyBackup" aria-label="每日自动备份"/></div>
@@ -348,9 +355,82 @@ function reset(){
     </section>
     <div class="tip">优先使用腾讯行情。快照缺失、异常或延迟时向东方财富查询对应证券，日线缺失或不连续时尝试整组切换。连续竞价中超过 60 秒的报价标为延迟。BaoStock 提供盘后筛选数据。请求携带证券代码，仅供个人研究。</div>
   </template>
+  <section v-else-if="tab==='MCP 接入'" class="panel mcp lift">
+    <div class="between wrap">
+      <div class="row"><h2>连接外部 AI</h2><span class="badge"><ShieldCheck :size="14"/>只读研究</span></div>
+      <span class="muted small">{{st.mcp.packaged?'安装版':'源码版'}} · 本机 stdio</span>
+    </div>
+    <p>AI 客户端通过模型上下文协议（MCP）按需启动本机工具，查询公开行情和已收盘日线，也可以运行模拟回测。</p>
+    <div class="mcp-grid">
+      <div class="stack mcp-config">
+        <h3>客户端配置</h3>
+        <div class="between wrap">
+          <div class="segment" role="group" aria-label="配置格式">
+            <button :class="{active:format==='toml'}" :aria-pressed="format==='toml'" @click="format='toml'">Codex TOML</button>
+            <button :class="{active:format==='json'}" :aria-pressed="format==='json'" @click="format='json'">通用 JSON</button>
+          </div>
+          <button class="primary" :disabled="!st.mcp.available" @click="send('copyMcp',{format})"><Copy :size="15"/>复制配置</button>
+        </div>
+        <template v-if="st.mcp.available">
+          <pre tabindex="0" aria-label="配置预览">{{st.mcp[format]}}</pre>
+          <p v-if="format==='toml'">将此段合并到 Codex 的 <code>~/.codex/config.toml</code>。已有同名配置时只更新该段，然后新建会话。</p>
+          <p v-else>在客户端的 MCP 配置中合并 <code>stocktrade</code> 条目，保留其他服务，保存后重新连接。</p>
+        </template>
+        <div v-else class="tip warn" role="alert">
+          <TriangleAlert :size="16"/>找不到 MCP 入口。{{st.mcp.packaged?'请重新安装完整应用或解压完整便携包。':'请检查源码目录和独立的 .venv-mcp 环境。'}}
+        </div>
+        <p>配置包含本机路径，分享前请隐藏用户名。移动{{st.mcp.packaged?'应用':'项目'}}后请更新客户端中的路径。</p>
+        <p><strong>停用</strong>　在客户端断开并移除 <code>stocktrade</code>，保存后新建会话。</p>
+      </div>
+      <div class="stack mcp-tests">
+        <h3>接入检测</h3>
+        <div class="row wrap">
+          <button class="soft" :disabled="working('mcp')" @click="send('checkMcp',{online:false})"><MonitorCheck :size="16"/>本机自检</button>
+          <button class="secondary" :disabled="!st.mcp.available||working('mcp')" @click="send('checkMcp',{online:true})"><Radio :size="16"/>行情源检测</button>
+        </div>
+        <div>
+          <p>本机自检无需联网，检查启动、协议握手、工具列表和无效参数拦截。</p>
+          <p>行情源检测会联网查询 <code>600036.SH</code> 的报价和日线，可能需要数十秒。</p>
+        </div>
+        <div role="status" aria-live="polite" class="mcp-report">
+          <div v-if="working('mcp')" class="row"><LoaderCircle :size="16" class="spin"/>正在检测，可离开本页稍后查看</div>
+          <template v-else-if="mcpCheck">
+            <div class="between wrap small muted">
+              <strong>{{mcpCheck.online?'行情源检测':'本机自检'}}</strong>
+              <time>{{mcpCheck.checkedAt.replace('T',' ').slice(0,19)}}</time>
+            </div>
+            <div class="mcp-result" v-for="(item,i) in mcpCheck.checks" :key="i">
+              <div class="row gap" :class="'status-'+item.status">
+                <component :is="checkIcons[item.status]" :size="15"/>{{item.label}} · {{checkLabels[item.status]}}
+              </div>
+              <p>{{item.detail}}</p>
+            </div>
+          </template>
+          <p v-else>建议先运行本机自检。接入后，在 AI 客户端确认能看到 3 个工具。</p>
+        </div>
+      </div>
+    </div>
+    <div class="tip"><ShieldCheck :size="17"/>工具不读取个人账户、持仓或密钥，也不能下单。行情源会收到查询代码，AI 客户端可能把参数和结果发给模型，请只使用模拟本金。</div>
+  </section>
  </template>
 </template>
 <style scoped>
+.mcp>p{margin-top:6px}
+.mcp-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:22px;border-top:1px solid var(--border);margin:16px 0;padding-top:16px}
+.mcp-grid .stack{gap:11px;min-width:0}
+.mcp-grid p,.mcp-report{font-size:12.5px}
+.mcp-tests{padding-left:22px;border-left:1px solid var(--border)}
+.mcp-config pre,.mcp-report{margin:0;border-radius:10px;padding:12px 14px;background:var(--hover);overflow-wrap:anywhere}
+.mcp-config pre{font:12px/1.6 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow:auto;max-height:195px;color:#284956}
+.mcp code,.mcp strong{color:var(--ink)}
+.mcp-result{margin-top:9px;line-height:1.6}
+.mcp-result .row{font-weight:600}
+.mcp-result p{padding-left:21px;line-height:1.55}
+.status-ok{color:var(--teal)}.status-warn{color:#955722}.status-error{color:#ac3941}
+@media(max-width:1220px){
+  .tabs button{padding-inline:13px}
+  .mcp-grid{gap:16px}.mcp-tests{padding-left:16px}
+}
 .appearance{display:grid;grid-template-columns:minmax(315px,34%) minmax(0,1fr);gap:16px}
 .palette{display:flex;flex-direction:column;gap:16px}
 .palette .segment button{flex:1;height:31px;font-size:13px}

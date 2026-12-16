@@ -1,10 +1,11 @@
 """固定北京时间和公开行情样本，离线核对 MCP 与桌面端的研究口径。"""
 import json
+import subprocess
 import sys
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from mcp import Client, StdioServerParameters
 
@@ -12,6 +13,7 @@ import market
 import reports
 import stocktrade_mcp
 import strategy
+from mcp_access import APP_VERSION
 from stocktrade_mcp import execute
 
 
@@ -28,6 +30,101 @@ def sample():
         close = round(20-abs(60-i)*.1,2)
         rows.append([str(day),close-.02,close,close+.03,close-.04,1000+i])
     return dict(code=CODE,rows=rows,mode="前复权",source="腾讯行情",time=AT.isoformat(),issue="")
+
+
+def year_sample(year):
+    # 合成日历仅用于验证跨年逻辑，不代表交易所实际安排。
+    start = datetime(year,1,1).date()
+    dates = (start+timedelta(days=i) for i in range((start.replace(year=year+1)-start).days))
+    return {str(d):d.weekday()<5 and d.day!=1 for d in dates}
+
+
+class CalendarTests(unittest.TestCase):
+    def test_incomplete_or_inconsistent_year_keeps_other_years(self):
+        valid,leap = year_sample(2027),year_sample(2028)
+        self.assertEqual(len(market.checked_calendar(leap)),366)
+        self.assertEqual(market.checked_calendar([]),{})
+        for day,value in (("2028-02-29",None),("2028-01-03",1),("2028-01-02",True)):
+            with self.subTest(day=day):
+                raw = {**valid,**leap}
+                if value is None:
+                    raw.pop(day)
+                else:
+                    raw[day] = value
+                self.assertEqual(market.checked_calendar(raw),valid)
+
+    def test_coverage_stops_at_gap_and_checks_recent_history(self):
+        last,current = year_sample(2027),year_sample(2028)
+        self.assertEqual(market.calendar_status(AT,current),("2026-12-31","2027 年尚待确认"))
+        self.assertFalse(market.calendar_needed(AT.replace(month=5),{}))
+        self.assertTrue(market.calendar_needed(AT,current))
+        at = AT.replace(year=2028,month=1,day=3,hour=12)
+        self.assertEqual(market.calendar_status(at,last)[0],"未确认")
+        self.assertIn("2027 年",market.calendar_status(at,current)[1])
+        self.assertTrue(market.calendar_needed(at,current))
+        with self.assertRaises(ValueError):
+            market.historical_day(at,current)
+        full = {**last,**current}
+        self.assertEqual(market.calendar_status(AT,full),("2028-12-31",""))
+        self.assertEqual(str(market.historical_day(at,full)),"2027-12-31")
+        self.assertFalse(market.calendar_needed(at,full))
+
+    def test_years_are_queried_independently(self):
+        bs = Mock()
+        bs.login.return_value.error_code = "0"
+        prior = year_sample(2027)
+        rows = [dict(calendar_date=day,is_trading_day=str(int(value))) for day,value in prior.items()]
+        self.enterContext(patch.dict(sys.modules,baostock=bs))
+        self.enterContext(patch("market.bao_rows",side_effect=lambda data:data))
+        at = AT.replace(year=2028,month=1,day=3)
+        bs.query_trade_dates.side_effect = [ValueError(),rows,rows[:1]]
+        self.assertEqual(market.bao_request("calendar",at,{}),prior)
+        bs.logout.assert_called_once()
+        bs.query_trade_dates.reset_mock()
+        bs.query_trade_dates.side_effect = [[],rows+rows[:1]]
+        with self.assertRaises(ValueError):
+            market.bao_request("calendar",at,{},include_next=False)
+        self.assertEqual(bs.query_trade_dates.call_count,2)
+
+    def test_retry_merges_partial_years_after_timeout(self):
+        at = AT.replace(year=2028,month=1,day=3)
+        prior,current = year_sample(2027),year_sample(2028)
+        self.enterContext(patch.dict(stocktrade_mcp.CALENDARS,clear=True))
+        clock = self.enterContext(patch("stocktrade_mcp.monotonic",return_value=0))
+        fetch = self.enterContext(patch("stocktrade_mcp.fetch_calendar",
+            side_effect=[current,subprocess.TimeoutExpired("calendar",10),prior]))
+        for tick in (0,59,60,119):
+            clock.return_value = tick
+            self.assertEqual(stocktrade_mcp.calendar_for(at),current)
+        for tick in (120,300):
+            clock.return_value = tick
+            self.assertEqual(stocktrade_mcp.calendar_for(at),{**prior,**current})
+        self.assertEqual(fetch.call_count,3)
+
+    def test_connected_server_keeps_valid_previous_year(self):
+        at = AT.replace(year=2028,month=1,day=3,hour=12)
+        prior,current = year_sample(2027),year_sample(2028)
+        self.enterContext(patch.dict(stocktrade_mcp.CALENDARS,clear=True))
+        fetch = self.enterContext(patch("stocktrade_mcp.fetch_calendar",side_effect=[prior,current]))
+        stocktrade_mcp.calendar_for(at.replace(year=2026),history=False)
+        fetch.assert_not_called()
+        stocktrade_mcp.calendar_for(AT.replace(year=2027))
+        cached = stocktrade_mcp.calendar_for(at)
+        self.assertEqual(str(market.historical_day(at,cached)),"2027-12-31")
+        self.assertEqual(fetch.call_count,2)
+
+    def test_source_and_packaged_calendar_command(self):
+        days = year_sample(2027)
+        run = self.enterContext(patch("subprocess.run"))
+        run.return_value.stdout = json.dumps(days).encode()
+        self.enterContext(patch.object(subprocess,"CREATE_NO_WINDOW",123,create=True))
+        for frozen in (False,True):
+            with self.subTest(frozen=frozen),patch.object(sys,"frozen",frozen,create=True):
+                self.assertEqual(stocktrade_mcp.fetch_calendar(2027),days)
+                args = [] if frozen else ["-B",str(Path(stocktrade_mcp.__file__).resolve())]
+                self.assertEqual(run.call_args.args[0],[sys.executable,*args,"--calendar","2027"])
+                self.assertEqual(run.call_args.kwargs["creationflags"],123)
+                self.assertEqual(run.call_args.kwargs["timeout"],10)
 
 
 class PublicResearchTests(unittest.TestCase):
@@ -114,11 +211,8 @@ class PublicResearchTests(unittest.TestCase):
 
     def test_validated_calendar_across_new_year(self):
         at = self.now.return_value = AT.replace(year=2027,month=1,day=4)
-        # 合成全年日历，仅用于检验跨年逻辑。
-        dates = [at.date()+timedelta(days=i) for i in range(-3,362)]
         self.calendar.side_effect = None
-        self.calendar.return_value = market.checked_calendar(
-            {str(d):d.weekday()<5 and d.day!=1 for d in dates})
+        self.calendar.return_value = market.checked_calendar(year_sample(2027))
         self.chart["time"] = at.isoformat()
         self.chart["rows"] = [["2026-12-31",10,10,10,10,1],["2027-01-04",10,10,10,10,1]]
         data = execute("get_daily_bars",dict(code=CODE,count=2))
@@ -187,9 +281,7 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
         server = StdioServerParameters(command=sys.executable,args=["-B",str(path)])
         for mode in ("auto","legacy"):
             async with Client(server,mode=mode,read_timeout_seconds=15) as client:
-                # 桌面打包从 controller.py 读取版本，研究进程不能为获取版本而加载 Qt。
-                desktop = path.with_name("controller.py").read_text(encoding="utf-8")
-                self.assertIn(f'APP_VERSION = "{client.server_info.version}"',desktop)
+                self.assertEqual(client.server_info.version,APP_VERSION)
                 tools = (await client.list_tools()).tools
                 self.assertEqual({t.name for t in tools},{"get_quotes","get_daily_bars","run_backtest"})
                 for tool in tools:

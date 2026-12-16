@@ -4,7 +4,7 @@
 
 StockTrade 把行情、自选、持仓和交易日简报放在一个桌面窗口里。账户数据保存在本机 SQLite 数据库中，无需部署服务端。行情查询需要联网，生成本地简报无需 API Key。
 
-**v0.9.0** 支持[自定义图表配色与公式线](#图表配色与公式线)。同一服务商首次读取密钥成功后，本次运行可复用授权。外部 AI 可通过[独立的 MCP 入口](#外部-ai-只读研究mcp)查询公开行情、已收盘日线和策略回测。
+**v0.9.1** 的 Mac 和 Windows 桌面包已内置只读 MCP 工具。在「偏好设置 → MCP 接入」可复制客户端配置，检查本机连接与公开行情源。「行情与数据」会提示跨年日历缺口。已有的[图表配色与公式线](#图表配色与公式线)和密钥会话复用继续可用。
 
 > 应用不连接券商，也不会下单。价格区间、数量和止盈止损线是根据行情快照与个人参数计算的参考值。数据可能延迟，实际资金、持仓和可卖数量请以券商记录为准。
 
@@ -14,17 +14,18 @@ StockTrade 把行情、自选、持仓和交易日简报放在一个桌面窗口
 
 | 版本 | macOS · Apple Silicon | Windows · x64 | 文件校验 |
 | --- | --- | --- | --- |
+| [v0.9.1](https://github.com/chris-lv/StockTrade/releases/tag/v0.9.1) | [下载 DMG](https://github.com/chris-lv/StockTrade/releases/download/v0.9.1/StockTrade-0.9.1-macOS-arm64.dmg) | [下载 ZIP](https://github.com/chris-lv/StockTrade/releases/download/v0.9.1/StockTrade-0.9.1-Windows-x64.zip) | [SHA256SUMS.txt](https://github.com/chris-lv/StockTrade/releases/download/v0.9.1/SHA256SUMS.txt) |
 | [v0.9.0](https://github.com/chris-lv/StockTrade/releases/tag/v0.9.0) | [下载 DMG](https://github.com/chris-lv/StockTrade/releases/download/v0.9.0/StockTrade-0.9.0-macOS-arm64.dmg) | [下载 ZIP](https://github.com/chris-lv/StockTrade/releases/download/v0.9.0/StockTrade-0.9.0-Windows-x64.zip) | [SHA256SUMS.txt](https://github.com/chris-lv/StockTrade/releases/download/v0.9.0/SHA256SUMS.txt) |
 | [v0.8.1](https://github.com/chris-lv/StockTrade/releases/tag/v0.8.1) | [下载 DMG](https://github.com/chris-lv/StockTrade/releases/download/v0.8.1/StockTrade-0.8.1-macOS-arm64.dmg) | [下载 ZIP](https://github.com/chris-lv/StockTrade/releases/download/v0.8.1/StockTrade-0.8.1-Windows-x64.zip) | [SHA256SUMS.txt](https://github.com/chris-lv/StockTrade/releases/download/v0.8.1/SHA256SUMS.txt) |
 
 - **Mac**　适用于 M 系列芯片。打开磁盘映像，将 `StockTrade.app` 拖到「应用程序」。
-- **Windows**　将便携包完整解压到一个新目录，双击 `StockTrade\StockTrade.exe`。请保留旁边的 `_internal` 文件夹。
-- **升级**　先在「偏好设置 → 行情与数据」备份并退出旧版，再替换应用。账户库与安装目录分开存放。
-- **外部 AI**　桌面包不含 MCP 启动程序。请单独下载 [v0.9.0 源码 ZIP](https://github.com/chris-lv/StockTrade/archive/refs/tags/v0.9.0.zip)，解压后按[接入步骤](#接入和停用)配置。仅使用桌面功能无需安装 Python。
+- **Windows**　将便携包完整解压到一个新目录，双击 `StockTrade\StockTrade.exe`。请保留同目录的 `StockTradeMCP.exe` 和 `_internal` 文件夹。
+- **升级**　先在「偏好设置 → 行情与数据」备份，从托盘选择「退出并停止任务」，断开使用旧入口的 AI 客户端，再替换应用。账户库与安装目录分开存放。
+- **外部 AI**　v0.9.1 可从「偏好设置 → MCP 接入」[复制客户端配置](#接入和停用)，无需另装 Python。已使用源码入口的用户可继续沿用原配置。v0.9.0 的桌面包不含 MCP 入口，需另下 [v0.9.0 源码 ZIP](https://github.com/chris-lv/StockTrade/archive/refs/tags/v0.9.0.zip)。
 
 桌面包未使用开发者证书签名，Mac 版也未经过 Apple 公证。系统可能提示无法验证开发者。请确认下载来源，并核对文件的 SHA-256 校验值。校验不一致时请勿运行。
 
-在下载目录中，macOS 可执行 `shasum -a 256 StockTrade-0.9.0-macOS-arm64.dmg`，Windows PowerShell 可执行 `Get-FileHash .\StockTrade-0.9.0-Windows-x64.zip -Algorithm SHA256`。将结果与对应版本校验文件中的同名记录比较。
+在下载目录中，macOS 可执行 `shasum -a 256 StockTrade-0.9.1-macOS-arm64.dmg`，Windows PowerShell 可执行 `Get-FileHash .\StockTrade-0.9.1-Windows-x64.zip -Algorithm SHA256`。将结果与对应版本校验文件中的同名记录比较。
 
 ## 从源码启动
 
@@ -115,6 +116,8 @@ python main.py
 
 本机任务依赖应用运行和电脑唤醒。休市或交易日历未确认时暂停定时简报。系统通知还需获得操作系统授权。
 
+**跨年检查**　在「偏好设置 → 行情与数据」查看从本年开始的连续覆盖范围。内置休市表覆盖 2026 年，其他年份通过 BaoStock 补查。仅接收通过完整性检查的全年数据，未确认的工作日不会自动当成交易日。开启自动补齐后，过去 31 天至未来 45 天内有缺口时每天尝试一次。更长的跨年回测如缺上年日历，可点击「更新日历」补查。若新年度尚未取得，稍后再试。
+
 ## 智能研究
 
 进入「智能研究 → 选股评分」，点击「同步日线池」。首次同步可能需要几分钟，可先输入六位代码做个股诊断。升级后若旧日线缺少估值字段，重新同步即可。
@@ -168,11 +171,26 @@ python main.py
 
 ## 外部 AI 只读研究（MCP）
 
-MCP（模型上下文协议）让 AI 客户端发现并调用本机工具。v0.9.0 源码使用[官方 Python SDK](https://py.sdk.modelcontextprotocol.io/) 的标准输入输出传输（`stdio`）。客户端按需启动子进程，关闭连接后进程退出。无需打开桌面窗口、启动网络服务或配置模型密钥。
+MCP（模型上下文协议）让 AI 客户端发现并调用本机工具。StockTrade 使用[官方 Python SDK](https://py.sdk.modelcontextprotocol.io/) 的标准输入输出传输（`stdio`）。客户端按需启动子进程，关闭连接后进程退出。使用时无需打开桌面窗口、启动网络服务或配置模型密钥。
 
 **连接前请确认数据范围。** 行情供应商会收到查询代码。客户端可能将你的提问、模拟参数和工具返回值发给它使用的模型。请使用假设本金，勿输入账户信息或密钥。工具不打开个人数据库、行情缓存库或系统密钥库，不读取自选、持仓、资金、简报或个人费率，不调用内置 AI、调度、提醒或交易。该限制只适用于这三个工具，请另行检查客户端自身的文件和终端权限。
 
 ### 接入和停用
+
+**v0.9.1 安装包**
+
+1. Mac 先把应用拖到固定目录，Windows 先完整解压，保留同目录的 `_internal`。打开「偏好设置 → MCP 接入」，点击「本机自检」。它会离线验证启动、握手、三个只读工具和参数拦截，随后关闭检测进程。
+2. 选择「Codex TOML」或「通用 JSON」，点击「复制配置」。Codex 用户将内容合并到 `~/.codex/config.toml`（Windows 为用户目录下的 `.codex\config.toml`）。已有同名条目时只更新该段，不重复添加。JSON 客户端只需合并 `mcpServers` 中的 `stocktrade` 条目。应用不会替你改写客户端设置。
+3. 保存后在客户端重新连接或新建会话，确认只出现下表的三个 StockTrade 工具。Codex 可用 `codex mcp get stocktrade` 核对路径。再请 AI 查询 `000001.SH` 和 `000001.SZ`，检查名称、单位、时间及来源。
+4. 如需停用，在客户端断开连接并移除 `stocktrade` 配置。Codex 也可执行 `codex mcp remove stocktrade`。完全关闭仍在使用该入口的旧会话。
+
+| 现象 | 排查方法 |
+| --- | --- |
+| 入口缺失或版本不符 | 重新完整安装或解压。Mac 入口位于 `StockTrade.app/Contents/MacOS/StockTradeMCP`，Windows 为 `StockTradeMCP.exe`。不要单独搬走可执行文件。 |
+| 自检通过，客户端没有工具 | 核对客户端中的绝对路径，移动应用后重新复制。自检只检查本机入口，无法验证另一客户端是否已加载配置。配置含本机路径，分享前请隐藏用户名。 |
+| 工具可用，行情缺失 | 点击「行情源检测」，它会联网查询固定样本 `600036.SH` 的快照和 20 根已收盘日线。分别核对报价时效、日线日期和缺口。检测结果仅保留在本次桌面会话中。 |
+
+**从源码接入**
 
 在含有 `stocktrade_mcp.py` 的源码目录使用 Python 3.12 创建独立环境。仅接入 MCP 时可以跳过桌面依赖和前端构建。
 
@@ -181,7 +199,7 @@ macOS · Apple Silicon
 ```bash
 python3 -m venv .venv-mcp
 .venv-mcp/bin/python -m pip install -r requirements-mcp.txt
-.venv-mcp/bin/python -B -m unittest -v test_mcp
+.venv-mcp/bin/python -B -m unittest -v test_mcp test_mcp_access
 ```
 
 Windows · x64（PowerShell）
@@ -189,7 +207,7 @@ Windows · x64（PowerShell）
 ```powershell
 py -3.12 -m venv .venv-mcp
 .\.venv-mcp\Scripts\python.exe -m pip install -r requirements-mcp.txt
-.\.venv-mcp\Scripts\python.exe -B -m unittest -v test_mcp
+.\.venv-mcp\Scripts\python.exe -B -m unittest -v test_mcp test_mcp_access
 ```
 
 在支持本地 `stdio` 的客户端添加名为 `stocktrade` 的服务器。以下为使用 `mcpServers` 的客户端配置示例。请替换两个绝对路径，已有其他服务器时只合并 `stocktrade` 条目。
@@ -235,11 +253,13 @@ python main.py --check-market
 
 正常时 `quote rows` 和 `daily rows` 都会显示大于零的行数。该检查不覆盖 BaoStock 日线池、云端模型或系统通知。
 
-在 macOS 上首次打包，先退出正在运行的应用，再执行以下命令。已有同名产物时，请先确认备份或选择空的输出目录。
+在 macOS 上首次打包，使用独立构建环境并同时安装两份依赖，生成桌面与 MCP 两个入口。已有同名产物时，请先确认备份或选择空的输出目录。
 
 ```bash
+python -m pip install -r requirements.txt -r requirements-mcp.txt
 npm run build
 python -m PyInstaller --workpath .venv/pyinstaller-work --distpath dist StockTrade.spec
+python -B test_packaged_mcp.py dist/StockTrade.app/Contents/MacOS/StockTradeMCP
 open dist/StockTrade.app
 ```
 
@@ -251,6 +271,7 @@ open dist/StockTrade.app
 | --- | --- |
 | [main.py](main.py) · [controller.py](controller.py) | PySide6 桌面窗口、托盘、界面通信与定时调度 |
 | [stocktrade_mcp.py](stocktrade_mcp.py) · [test_mcp.py](test_mcp.py) | 外部 AI 的独立只读入口、参数校验和离线回归 |
+| [mcp_access.py](mcp_access.py) · [test_packaged_mcp.py](test_packaged_mcp.py) | 客户端配置、本机自检、行情源检测和安装包验收 |
 | [market.py](market.py) | 行情获取、交易日历和数据时效检查 |
 | [chart_formula.py](chart_formula.py) · [PriceChart.vue](ui/PriceChart.vue) | 本地公式校验、按日线计算及图表绘制 |
 | [reports.py](reports.py) | 计划测算、条件复核、模型配置和接口适配 |
