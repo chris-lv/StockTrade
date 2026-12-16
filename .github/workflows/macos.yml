@@ -6,6 +6,10 @@ on:
     paths:
       - '.github/workflows/macos.yml'
       - 'StockTrade.spec'
+      - 'mcp_access.py'
+      - 'stocktrade_mcp.py'
+      - 'requirements-mcp.txt'
+      - 'test_packaged_mcp.py'
 
 permissions:
   contents: read
@@ -34,7 +38,7 @@ jobs:
           test "$(uname -m)" = arm64
           npm ci --no-audit --no-fund
           npm run build
-          python -m pip install -r requirements.txt
+          python -m pip install -r requirements.txt -r requirements-mcp.txt
 
       - name: Render the application icon
         shell: python
@@ -61,9 +65,12 @@ jobs:
           iconutil -c icns -o .venv/StockTrade.icns StockTrade.iconset
           python -m PyInstaller --log-level WARN StockTrade.spec
           app="dist/StockTrade.app"
-          version=$(python -c 'from controller import APP_VERSION; print(APP_VERSION)')
+          version=$(python -c 'from mcp_access import APP_VERSION; print(APP_VERSION)')
           test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
+          test "$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")" = StockTrade
+          test "$(plutil -extract LSBackgroundOnly raw "$app/Contents/Info.plist")" = false
           test "$(lipo -archs "$app/Contents/MacOS/StockTrade")" = arm64
+          test "$(lipo -archs "$app/Contents/MacOS/StockTradeMCP")" = arm64
           codesign --verify --deep --strict "$app"
           test -f "$app/Contents/Resources/web/index.html"
           # 只复制干净构建的程序，保留包内符号链接，不收集用户数据目录。
@@ -80,6 +87,15 @@ jobs:
           hdiutil verify "$file"
           shasum -a 256 "$file"
           echo "file=$file" >> "$GITHUB_OUTPUT"
+
+      - name: Verify MCP from the read-only disk image
+        timeout-minutes: 3
+        run: |
+          mount="$RUNNER_TEMP/开箱 验证"
+          mkdir "$mount"
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "${{ steps.package.outputs.file }}"
+          trap 'hdiutil detach "$mount"' EXIT
+          python -B test_packaged_mcp.py "$mount/StockTrade.app/Contents/MacOS/StockTradeMCP"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

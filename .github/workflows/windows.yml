@@ -6,6 +6,10 @@ on:
     paths:
       - '.github/workflows/windows.yml'
       - 'StockTrade.spec'
+      - 'mcp_access.py'
+      - 'stocktrade_mcp.py'
+      - 'requirements-mcp.txt'
+      - 'test_packaged_mcp.py'
 
 permissions:
   contents: read
@@ -38,7 +42,7 @@ jobs:
 
       - name: Package GUI and runtime
         run: |
-          python -m pip install -r requirements.txt
+          python -m pip install -r requirements.txt -r requirements-mcp.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m PyInstaller --log-level WARN StockTrade.spec
 
@@ -49,20 +53,24 @@ jobs:
           import hashlib, os, re, struct, zipfile
           from pathlib import Path
 
-          APP_VERSION = re.search(r'^APP_VERSION = "([0-9.]+)"', Path("controller.py").read_text(encoding="utf-8"), re.M)[1]
+          APP_VERSION = re.search(r'^APP_VERSION = "([0-9.]+)"', Path("mcp_access.py").read_text(encoding="utf-8"), re.M)[1]
           root = Path("dist/StockTrade")
-          exe = root / "StockTrade.exe"
-          with exe.open("rb") as f:
-              f.seek(60)
-              f.seek(struct.unpack("<I", f.read(4))[0])
-              assert f.read(6) == b"PE\x00\x00\x64\x86", "Expected AMD64 PE"
+          # 窗口程序使用 GUI 子系统，MCP 入口使用控制台子系统以保留标准流。
+          for name, subsystem in (("StockTrade.exe", 2), ("StockTradeMCP.exe", 3)):
+              with (root / name).open("rb") as f:
+                  f.seek(60)
+                  pe = struct.unpack("<I", f.read(4))[0]
+                  f.seek(pe)
+                  assert f.read(6) == b"PE\x00\x00\x64\x86", "Expected AMD64 PE"
+                  f.seek(pe + 24 + 68)
+                  assert struct.unpack("<H", f.read(2))[0] == subsystem, name
           assert (root / "_internal/web/index.html").is_file()
           assert any(root.rglob("QtWebEngineProcess.exe"))
           name = f"StockTrade-{APP_VERSION}-Windows-x64.zip"
           with zipfile.ZipFile(name, "x", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
               for p in sorted(root.rglob("*")):
                   if p.is_file():
-                      assert not p.name.lower().endswith((".db", ".db-shm", ".db-wal", ".sqlite", ".sqlite3", ".env", ".key", ".log"))
+                      assert not re.search(r"^(?:\.env.*|.*\.(?:db.*|sqlite.*|key|p12|log)|codex-rejected-cas\.pem)$", p.name, re.I)
                       z.write(p, p.relative_to(root.parent))
           test_dir = Path(os.environ["RUNNER_TEMP"]) / "开箱 验证"
           with zipfile.ZipFile(name) as z:
@@ -72,6 +80,16 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
               print(f"file={name}", file=f)
               print(f"version={APP_VERSION}", file=f)
+
+      - name: Verify MCP from the extracted portable application
+        timeout-minutes: 3
+        env:
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP '开箱 验证/StockTrade/StockTradeMCP.exe'
+          if ((Get-Item $exe).VersionInfo.ProductVersion -ne $env:VERSION) { throw 'Wrong MCP version' }
+          python -B test_packaged_mcp.py $exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Launch the extracted EXE and verify the desktop bridge
         timeout-minutes: 3

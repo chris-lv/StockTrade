@@ -289,7 +289,7 @@ onUnmounted(()=>window.removeEventListener('keydown',key))
             <span v-if="coverage" title="当前指数、自选及计划标的的快照数量">快照来源　{{coverage}}</span>
             <button class="text" @click="nav('screen')">日线池 {{st.poolDay||'未同步'}} <ChevronRight :size="14"/></button>
             <span v-if="st.poolDay!==st.poolTarget">目标 {{st.poolTarget||'待核对日历'}} · {{working('bao')?'同步中':st.syncNote||'未齐，旧日线不参与新计划'}}</span>
-            <button v-if="st.calendarNeed" class="text" @click="nav('settings')">日历至 {{st.calendarEnd}} · 后续待核对</button>
+            <button v-if="st.calendarNeed" class="text" @click="nav('settings','data')">{{st.calendarEnd==='未确认'?'交易日历待更新':'日历至 '+st.calendarEnd+' · 后续待核对'}}</button>
           </div>
         </article>
         <div class="indices">

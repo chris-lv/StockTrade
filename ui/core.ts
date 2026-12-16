@@ -64,12 +64,13 @@ export type Setting = {
 }
 export type State = {
   chartDefaults:ChartStyle['colors'],
+  mcp:{packaged:boolean,available:boolean,toml:string,json:string},
   version:string, study:LiveStudy|null, calendarNeed:boolean, lastBackup:string,
   poolDay:string, poolTarget:string|null, syncNote:string,
   at:string, phase:string, config:Setting, templates:ScheduleSlot[], manual:ScheduleSlot,
   indices:string[], quotes:Record<string,Quote>,
   watch:Watched[], groups:string[], funds:Funds|null, movements:Movement[],
-  busy:string[], reports:Report[], warning:string, tray:boolean, calendarEnd:string,
+  busy:string[], reports:Report[], warning:string, tray:boolean, calendarEnd:string, calendarNext:string,
   alerts:{id:number,code:string,time:string,text:string,seen:number}[],
   providers:Record<string,string>,keyStatus:Record<string,string>, location:string
 }
@@ -93,6 +94,10 @@ export const chart = shallowRef<ChartData>()
 export const pool = shallowRef<Pool>()
 export const notice = ref({message:'', kind:''})
 export const config = ref<Setting>()
+// 离开设置页后仍能查看本次运行的检测结果，不把接入路径或诊断信息写进个人偏好。
+export const mcpCheck = shallowRef<{
+  online:boolean,checkedAt:string,checks:{label:string,status:'ok'|'warn'|'error',detail:string}[]
+}>()
 export const working = (name:string) => !!state.value?.busy.includes(name)
 export const selected = computed(() => state.value?.quotes[chart.value?.code || '000001.SH'])
 let bridge:Bridge
@@ -125,6 +130,7 @@ export function setupBridge(receive:(name:string)=>void) {
       if(name==='chart')chart.value=JSON.parse(raw)
       if(name==='pool')pool.value=JSON.parse(raw)
       if(name==='movementPreview')movementPreview.value=JSON.parse(raw)
+      if(name==='mcpCheck')mcpCheck.value=JSON.parse(raw)
       if(name==='savedConfig')config.value=JSON.parse(raw)
       receive(name)
     })

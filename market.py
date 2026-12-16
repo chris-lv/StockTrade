@@ -18,6 +18,7 @@ SECTORS = {
     "515030.SH":("新能源车","002594.SZ"), "512690.SH":("酒类","000858.SZ"),
 }
 # 上交所、深交所 2026 年休市通知。未知年份禁止自动触发，支持联网补充交易日历。
+BUILTIN_YEAR = 2026
 CLOSED = {d for first, last in [(101, 103), (215, 223), (404, 406), (501, 505),
                                    (619, 621), (925, 927), (1001, 1007)]
           for d in range(first, last + 1)}
@@ -30,14 +31,14 @@ def now():
 def trading_day(d, calendar):
     if d.weekday() >= 5:
         return False
-    if d.year == 2026:
+    if d.year == BUILTIN_YEAR:
         return d.month * 100 + d.day not in CLOSED
     return calendar.get(d.isoformat())
 
 
 def calendar_needed(at, calendar):
-    # 按工作日逐个检查，不能因缓存中有一个较晚日期就宣称全年有效。
-    for i in range(46):
+    # 年初也要能回溯收盘和行业基准。只为近期缺口自动补查，避免全年重复请求上年。
+    for i in range(-31,46):
         if trading_day(at.date()+timedelta(days=i),calendar) is None:
             return True
     return False
@@ -45,19 +46,48 @@ def calendar_needed(at, calendar):
 
 def checked_calendar(raw):
     # 旧缓存可能只含某年的一部分，避免把最后一行日期当成完整覆盖。
+    if not isinstance(raw,dict):
+        return {}
     by_year = {}
     for key,opened in raw.items():
         try:
             d = date.fromisoformat(key)
         except (TypeError,ValueError):
             continue
-        if type(opened) is bool and str(d)==key and d.year<9999:
+        # 周末即使调休上班也不交易。出现反例时整年不能通过下方的完整性检查。
+        if type(opened) is bool and str(d)==key and d.year<9999 and not (opened and d.weekday()>=5):
             by_year.setdefault(d.year,{})[key] = opened
     result = {}
     for year,days in by_year.items():
         if len(days)==(date(year+1,1,1)-date(year,1,1)).days and 200<=sum(days.values())<=255:
             result.update(days)
     return result
+
+
+def calendar_year_known(year, calendar):
+    # 仅使用内置表或经过 checked_calendar 整年校验的缓存。
+    return year==BUILTIN_YEAR or (f"{year}-01-01" in calendar and f"{year}-12-31" in calendar)
+
+
+def previous_calendar_needed(at, calendar):
+    # 数据源最多返回 180 根日线，当年收盘样本已足够时不再提示或补查上年。
+    if calendar_year_known(at.year-1,calendar):
+        return False
+    start = date(at.year,1,1)
+    today = at.date() if isinstance(at,datetime) else at
+    count = (today-start).days + int(getattr(at,"hour",0)>=15)
+    return sum(trading_day(start+timedelta(days=i),calendar) is True for i in range(count)) < 180
+
+
+def calendar_status(at, calendar):
+    year = at.year
+    while calendar_year_known(year,calendar):
+        year += 1
+    end = f"{year-1}-12-31" if year>at.year else "未确认"
+    hints = [f"{year} 年尚待确认"] if year<=at.year+1 else []
+    if previous_calendar_needed(at,calendar):
+        hints.append(f"{at.year-1} 年尚待确认，跨年历史数据可能受限")
+    return end, "。".join(hints)
 
 
 def phase(at, calendar):
@@ -479,7 +509,7 @@ def bao_rows(result):
         raise ValueError("BaoStock 传输未完成")
 
 
-def bao_request(kind, at, calendar):
+def bao_request(kind, at, calendar, *, include_next=True):
     # 同一时刻只允许一个 BaoStock 会话，由调用方串行执行。
     import baostock as bs
     if bs.login().error_code != "0":
@@ -487,7 +517,14 @@ def bao_request(kind, at, calendar):
     try:
         if kind == "calendar":
             days = {}
-            for year in (at.year, at.year+1):
+            years = [at.year]
+            if previous_calendar_needed(at,calendar):
+                years.append(at.year-1)
+            if include_next:
+                years.append(at.year+1)
+            for year in years:
+                if year==BUILTIN_YEAR:
+                    continue
                 try:
                     rs = bs.query_trade_dates(start_date=f"{year}-01-01", end_date=f"{year}-12-31")
                     rows = list(bao_rows(rs))
@@ -495,11 +532,11 @@ def bao_request(kind, at, calendar):
                                if row["is_trading_day"] in ("0","1") and row["calendar_date"].startswith(str(year)+"-")}
                     if len(current)==len(rows):
                         days.update(checked_calendar(current))
-                except ValueError:
-                    if not days:
-                        raise
+                except (ValueError,LookupError,TypeError,OSError,AttributeError):
+                    # 次年可能尚未发布，单年失败不能阻断其余年份或覆盖已有的有效缓存。
+                    continue
             if not days:
-                raise ValueError("交易日历尚未完整发布")
+                raise ValueError("交易日历未取得完整年度，请稍后重试")
             return days
         day = historical_day(at, calendar)
         names = {row["code"]: row["code_name"] for row in bao_rows(bs.query_stock_basic())

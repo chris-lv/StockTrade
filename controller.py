@@ -5,16 +5,16 @@ from threading import Thread
 from time import monotonic
 
 from PySide6.QtCore import QObject, QTimer, Signal, Slot, Qt, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QGuiApplication
 
 import market
+import mcp_access
 import reports
 import research
 import strategy
 from chart_formula import evaluate
+from mcp_access import APP_VERSION
 from storage import dump
-
-APP_VERSION = "0.9.0"
 
 
 class Desk(QObject):
@@ -71,6 +71,7 @@ class Desk(QObject):
 
     def snapshot(self):
         at = market.now()
+        calendar_end, calendar_next = market.calendar_status(at,self.calendar)
         qs = self.latest(self.codes())
         watched = self.db.positions(at.date())
         for q in qs.values():
@@ -89,7 +90,8 @@ class Desk(QObject):
                     keyStatus={k:("无需密钥" if k=="ollama" else "系统密钥库" if self.db.setting("saved."+k,False) else (
                         "会话" if k in self.keys.session else "未配置"))
                                for k in reports.PROVIDERS},
-                    tray=self.has_tray,calendarEnd=max(["2026-12-31",*self.calendar.keys()]),
+                    tray=self.has_tray,calendarEnd=calendar_end,calendarNext=calendar_next,
+                    mcp=mcp_access.settings(),
                     location=str(self.db.root))
 
     def today(self, at, watched):
@@ -350,7 +352,9 @@ class Desk(QObject):
                 self.calendar.update(data)
                 self.db.cache("calendar",self.calendar)
                 if not quiet:
-                    self.notice.emit("交易日历已核对至 "+max(self.calendar.keys()),"info")
+                    end, note = market.calendar_status(market.now(),self.calendar)
+                    summary = "本年交易日历未确认" if end=="未确认" else "交易日历覆盖至 "+end
+                    self.notice.emit(summary+(" · "+note if note else ""),"info")
             else:
                 self.pool(kind,data)
                 self.sync_note = ""
@@ -608,6 +612,20 @@ class Desk(QObject):
                 self.load_chart(self.focus)
             elif action=="refresh":
                 self.refresh()
+            elif action=="copyMcp":
+                # 剪贴板只接受本机生成的两种固定配置，网页不能指定可执行文件或任意文本。
+                if v not in ({"format":"json"},{"format":"toml"}):
+                    raise ValueError("请选择 Codex TOML 或通用 JSON")
+                config = mcp_access.settings()
+                if not config["available"]:
+                    raise ValueError("未找到 MCP 入口，请先运行本机自检")
+                QGuiApplication.clipboard().setText(config[v["format"]])
+                self.notice.emit("已复制 MCP 配置，请在 AI 客户端中使用","info")
+            elif action=="checkMcp":
+                if not isinstance(v,dict) or set(v)!={"online"} or type(v["online"]) is not bool:
+                    raise ValueError("请选择本机自检或行情源检测")
+                self.launch("mcp",lambda:mcp_access.check(v["online"]),
+                            lambda result:self.result.emit("mcpCheck",dump(result)))
             elif action=="chart":
                 self.load_chart(v["code"])
             elif action=="research":
