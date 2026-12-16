@@ -509,7 +509,7 @@ def bao_rows(result):
         raise ValueError("BaoStock 传输未完成")
 
 
-def bao_request(kind, at, calendar, *, include_next=True):
+def bao_request(kind, at, calendar, *, include_next=True, fallback_day=None):
     # 同一时刻只允许一个 BaoStock 会话，由调用方串行执行。
     import baostock as bs
     if bs.login().error_code != "0":
@@ -539,11 +539,17 @@ def bao_request(kind, at, calendar, *, include_next=True):
                 raise ValueError("交易日历未取得完整年度，请稍后重试")
             return days
         day = historical_day(at, calendar)
+        # 先检查日线是否已发布。仅公开比较可显式回看上一交易日，沿用该日行业分类。
+        daily = list(bao_rows(bs.query_daily_history_k_AStock(date=day.isoformat())))
+        if fallback_day and fallback_day<day and sum(r.get("date")==str(day) for r in daily)<1000:
+            day = fallback_day
+            daily = list(bao_rows(bs.query_daily_history_k_AStock(date=day.isoformat())))
+        if len(daily)<1000:
+            raise ValueError(f"{day} 可用日线不足，保留原数据。请在日线发布后重试")
         names = {row["code"]: row["code_name"] for row in bao_rows(bs.query_stock_basic())
                  if row["type"] == "1"}
-        rs = bs.query_daily_history_k_AStock(date=day.isoformat())
         records = []
-        for row in bao_rows(rs):
+        for row in daily:
             if (row["date"] != day.isoformat() or row["tradestatus"] != "1" or
                     row["isST"] != "0" or row["code"] not in names):
                 continue

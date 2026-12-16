@@ -2,12 +2,14 @@
 import {computed,onMounted,ref,watch} from 'vue'
 import {ArrowUpRight,RefreshCw,SlidersHorizontal,Sparkles,Microscope,Search,ChartNoAxesCombined,ArrowRight} from 'lucide-vue-next'
 import {state as st,send,working,fmt,money,pct,price,amount,tone,stamp,toast} from './core'
-import {rank,feeds,diagnosis as detail,analysis,type Ranked} from './lab'
+import {rank,publicResearch,feeds,diagnosis as detail,analysis,type Ranked} from './lab'
 import LinePlot from './LinePlot.vue'
+import PublicResearch from './PublicResearch.vue'
 const props=defineProps<{initial:string}>()
 const emit=defineEmits<{inspect:[code:string],navigate:[id:string,code?:string]}>()
-const tabs=['选股评分','行业轮动','财经动态','个股诊断']
+const tabs=['选股评分','行业轮动','财经动态','个股诊断','公开比较']
 const tab=ref(props.initial?tabs[3]:tabs[0]),query=ref(props.initial||detail.value?.code||'')
+const usesDailyPool=computed(()=>tab.value===tabs[0]||tab.value===tabs[4])
 const needle=ref(''),filter=ref(''),news=ref<'news'|'notices'>('news'),sort=ref<'pct'|'amount'|'held'>('pct')
 const focus=ref(''),chosen=ref<string[]>([]),mix=ref<Record<string,number>>(),limit=ref(15)
 const question=ref(''),busy=computed(()=>working('ai.research'))
@@ -56,12 +58,19 @@ onMounted(()=>{
 <template v-if="st">
   <div class="between wrap">
     <div class="tabs"><button v-for="(t,i) in tabs" :key="t" :class="{active:tab===t}" @click="jump(i)">{{t}}</button></div>
-    <button v-if="tab===tabs[0]" class="secondary" :disabled="working('bao')" @click="send('sync',{kind:'screen'})"><RefreshCw :size="15" :class="{spin:working('bao')}"/>{{working('bao')?'同步日线中…':'同步日线池'}}</button>
+    <div v-if="usesDailyPool" class="row">
+      <button v-if="tab===tabs[4]&&publicResearch&&'rows' in publicResearch&&!publicResearch.previous_day" class="soft"
+        title="联网获取样本日前一个交易日的日线，约需 1 至 3 分钟" :disabled="working('bao')" @click="send('publicPrevious')">补齐上期</button>
+      <button class="secondary" :disabled="working('bao')" @click="tab===tabs[4]?send('syncPublic'):send('sync',{kind:'screen'})">
+        <RefreshCw :size="15" :class="{spin:working('bao')}"/>{{working('bao')?'同步日线中…':'同步日线池'}}
+      </button>
+    </div>
     <button v-else-if="tab!==tabs[3]" class="secondary" :disabled="working('feeds')" @click="update"><RefreshCw :size="15" :class="{spin:working('feeds')}"/>{{working('feeds')?'更新中…':'更新行业与资讯'}}</button>
   </div>
   <div class="lab-loading" v-if="working('diagnose')||working('feeds')||busy||working('bao')" aria-label="正在更新"></div>
-  <div v-if="st.syncNote&&tab===tabs[0]" class="tip warn">{{st.syncNote}}</div>
-  <div v-if="rank?.day&&rank.day!==st.poolTarget&&tab!==tabs[2]" class="tip warn">日线池截至 {{rank.day}}，与最近收盘日不一致。请在「选股评分」同步。</div>
+  <div v-if="st.syncNote&&usesDailyPool" class="tip warn">{{st.syncNote}}</div>
+  <div v-if="rank?.day&&rank.day!==st.poolTarget&&tab!==tabs[2]&&tab!==tabs[4]" class="tip warn">日线池截至 {{rank.day}}，与最近收盘日不一致。请在「选股评分」同步。</div>
+  <PublicResearch v-if="tab===tabs[4]" @inspect="emit('inspect',$event)" @backtest="emit('navigate','review',$event)"/>
   <template v-if="tab===tabs[0]&&rank">
     <section class="lab-hero">
       <div><small>本地评分　/　{{rank.day||'等待收盘数据'}}</small><h2>从行业到个股</h2><p>主板 · 非 ST · 成交额 ≥ 1 亿 · 有日内波动</p></div>

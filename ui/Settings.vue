@@ -360,7 +360,7 @@ function reset(){
       <div class="row"><h2>连接外部 AI</h2><span class="badge"><ShieldCheck :size="14"/>只读研究</span></div>
       <span class="muted small">{{st.mcp.packaged?'安装版':'源码版'}} · 本机 stdio</span>
     </div>
-    <p>AI 客户端通过模型上下文协议（MCP）按需启动本机工具，查询公开行情和已收盘日线，也可以运行模拟回测。</p>
+    <p>AI 客户端通过模型上下文协议（MCP）按需启动本机工具，查询行情、已收盘日线和公开候选评分，比较行业或运行模拟回测。</p>
     <div class="mcp-grid">
       <div class="stack mcp-config">
         <h3>客户端配置</h3>
@@ -406,7 +406,7 @@ function reset(){
               <p>{{item.detail}}</p>
             </div>
           </template>
-          <p v-else>建议先运行本机自检。接入后，在 AI 客户端确认能看到 3 个工具。</p>
+          <p v-else>建议先运行本机自检。接入后，在 AI 客户端确认能看到 5 个工具。首次查公开评分或行业时可能需要几分钟，请在同一会话中重试。</p>
         </div>
       </div>
     </div>

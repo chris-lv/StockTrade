@@ -176,6 +176,16 @@ def clamps(x):
     return max(0,min(100,x))
 
 
+def market_parts(row, group):
+    # 个人评分和公开榜共用纯量价公式，两个入口分别确定行业样本、估值规则和权重。
+    span = row["high"]-row["low"]
+    height = (row["price"]/10000-row["low"])/span if span>0 else None
+    strength = clamps(50+group["pct"]*12+(group["up"]/group["count"]-.5)*60) if group else None
+    pattern = clamps(height*60+max(0,40-abs(row["pct"]-2)*6)) if height is not None else None
+    activity = clamps(30+math.log10(max(1,row["amount"])/1e8)*35+max(0,30-abs(row["turnover"]-4)*4))
+    return strength,pattern,activity
+
+
 def rank(pool, watched, funds, mix, flagged, focus=""):
     rows = pool.get("rows",[])
     groups = reports.industry_strength(pool)
@@ -201,17 +211,13 @@ def rank(pool, watched, funds, mix, flagged, focus=""):
         if not eligible and code!=focus:
             continue
         g = by_group.get((r.get("standard"),r.get("industry")))
-        height = (price/10000-r["low"])/(r["high"]-r["low"]) if r["high"]>r["low"] else None
         pe = r.get("pe")
         valuation = None
         if g and g["pe"] and pe is not None:
             valuation = clamps(100-50*pe/g["pe"]) if pe>0 else 0
         event = flagged.get(code)
-        parts = [
-            clamps(50+g["pct"]*12+(g["up"]/g["count"]-.5)*60) if g else None,
-            clamps(height*60+max(0,40-abs(r["pct"]-2)*6)) if height is not None else None,
-            clamps(30+math.log10(max(1,r["amount"])/1e8)*35+max(0,30-abs(r["turnover"]-4)*4)),
-            valuation, event, breadth, (100 if available>=price else 0) if available is not None else None]
+        parts = [*market_parts(r,g),valuation,event,breadth,
+                 (100 if available>=price else 0) if available is not None else None]
         factors = {key:round(val,1) if val is not None else None for key,val in zip(WEIGHTS,parts)}
         used = sum(mix[k] for k,v in factors.items() if v is not None)
         score = round(sum((v or 0)*mix[k] for k,v in factors.items())/used,1) if used else None

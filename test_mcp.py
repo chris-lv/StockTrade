@@ -274,6 +274,129 @@ class PublicResearchTests(unittest.TestCase):
         self.assertNotIn("PRIVATE_SENTINEL",str(result))
 
 
+class PublicBoardTests(unittest.TestCase):
+    def setUp(self):
+        self.now = self.enterContext(patch("market.now",return_value=AT))
+        self.db = self.enterContext(patch("sqlite3.connect",side_effect=AssertionError))
+        self.enterContext(patch.dict(stocktrade_mcp.CALENDARS,clear=True))
+        self.calendar = self.enterContext(patch("stocktrade_mcp.fetch_calendar",side_effect=ValueError))
+        self.command = self.enterContext(patch("stocktrade_mcp.child_command"))
+        self.addCleanup(stocktrade_mcp.close_board)
+
+    def tearDown(self):
+        self.db.assert_not_called()
+
+    def serve(self, data):
+        # 仍通过真实管道传输，替代联网部分。额外字段用于检测嵌套投影。
+        raw = json.dumps(data,ensure_ascii=False).encode()
+        self.command.return_value = [sys.executable,"-B","-c",f"import sys;sys.stdout.buffer.write({raw!r})"]
+
+    def board(self):
+        factors = {"行业强度":30,"价格形态":30,"交易活跃":20,"相对估值":20}
+        parts = dict(factors,相对估值=None,extra="PRIVATE_SENTINEL")
+        previous = dict(rank=2,industry="银行",score=63,coverage=100,contributions=parts,held="PRIVATE_SENTINEL")
+        row = dict(rank=1,name="样本",code="600036.SH",industry="银行",pct=1,score=66,coverage=80,
+                   price_yuan=20,amount_yuan=1e9,turnover=1,pe=None,median_pe=8,
+                   parts=parts,contributions=parts,missing={"相对估值":"无有效市盈率"},previous=previous,
+                   shares="PRIVATE_SENTINEL")
+        group = dict(rank=3,name="银行",count=31,up=19,pct=1,amount_yuan=1e10,median_pe=8,
+                     leaders=[row],previous=dict(rank=1,count=31,pct=2,held="PRIVATE_SENTINEL"))
+        return dict(day="2026-12-15",target_date="2026-12-15",stale=False,source="BaoStock",
+                    rule_version="1",previous_day="2026-12-14",industry_day="2026-12-01",standard="样本",
+                    universe=3000,count=2,breadth=50,classified=2900,weights=factors,
+                    rows=[row,dict(row,code=CODE,rank=2)],industries=[group],funds="PRIVATE_SENTINEL")
+
+    def test_invalid_arguments_and_unknown_calendar_never_start_worker(self):
+        for name,inputs in [
+            ("rank_candidates",[dict(codes=c) for c in ([],[CODE]*11,["600000"],["000001.SH"])]
+                + [dict(industry=""),dict(limit=True),dict(date="2026-01-01"),dict(path="PRIVATE_SENTINEL")]),
+            ("compare_industries",[dict(industries=i) for i in ([],["银行"]*11,"银行",["\n"])]
+                + [dict(limit=k) for k in (0,21,"1",False)])]:
+            for args in inputs:
+                with self.subTest(name=name,args=args):
+                    result = execute(name,args)
+                    self.assertEqual(result["error"],"invalid_arguments")
+                    self.assertNotIn("PRIVATE_SENTINEL",str(result))
+        self.calendar.assert_not_called()
+        self.now.return_value = AT.replace(year=2027,month=1,day=4)
+        self.assertEqual(execute("rank_candidates",{})["error"],"calendar_unknown")
+        self.command.assert_not_called()
+
+    def test_shared_board_preserves_global_ranks_and_only_public_fields(self):
+        self.serve(self.board())
+        result = execute("rank_candidates",dict(codes=[CODE,"600000.SH",CODE],industry="银行"))
+        self.assertEqual(result["status"],"ready")
+        self.assertEqual(result["not_matched"],["600000.SH"])
+        self.assertEqual([r["rank"] for r in result["rows"]],[2])
+        self.assertNotIn("industries",result)
+        self.assertNotIn("PRIVATE_SENTINEL",str(result))
+        one = execute("rank_candidates",dict(limit=1))
+        self.assertEqual((one["matched"],one["returned"],len(one["rows"])),(2,1,1))
+        sectors = execute("compare_industries",dict(industries=["银行","无效输入"]))
+        self.assertEqual(sectors["industry_names"],["银行"])
+        self.assertEqual(sectors["not_matched_positions"],[2])
+        self.assertNotIn("无效输入",str(sectors))
+        self.assertEqual(sectors["industries"][0]["previous"]["rank"],1)
+        self.assertNotIn("rows",sectors)
+        self.assertNotIn("PRIVATE_SENTINEL",str(sectors))
+        self.command.assert_called_once()
+
+    def test_loading_shared_child_and_shutdown(self):
+        self.command.return_value = [sys.executable,"-B","-c","import time;time.sleep(30)"]
+        with patch("stocktrade_mcp.BOARD_WAIT",.01):
+            for name in ("rank_candidates","compare_industries"):
+                self.assertEqual(execute(name,{})["status"],"loading")
+        self.command.assert_called_once()
+        proc = stocktrade_mcp.BOARD_JOB.proc
+        stocktrade_mcp.close_board()
+        self.assertIsNotNone(proc.poll())
+
+    def test_bad_payload_and_timeout_back_off_without_leaking(self):
+        self.serve(dict(self.board(),day="2026-12-11",stale=True))
+        self.assertEqual(execute("rank_candidates",{})["error"],"sample_unavailable")
+        self.serve({"message":"PRIVATE_SENTINEL"})
+        self.assertEqual(execute("compare_industries",{})["error"],"sample_unavailable")
+        self.command.assert_called_once()
+        stocktrade_mcp.close_board()
+        self.assertNotIn("PRIVATE_SENTINEL",str(execute("rank_candidates",{})))
+        stocktrade_mcp.close_board()
+        self.command.return_value = [sys.executable,"-B","-c","import time;time.sleep(30)"]
+        with patch("stocktrade_mcp.BOARD_TIMEOUT",.05):
+            self.assertEqual(execute("rank_candidates",{})["error"],"sample_unavailable")
+        self.assertIsNotNone(stocktrade_mcp.BOARD_JOB.proc.poll())
+
+    def test_prior_day_is_labeled_and_rechecked(self):
+        data = dict(self.board(),stale=True,day="2026-12-14",previous_day="")
+        self.serve(data)
+        with patch("stocktrade_mcp.monotonic",return_value=1) as clock:
+            first = execute("rank_candidates",{})
+            self.assertTrue(first["stale"])
+            self.assertIn("warning",first)
+            self.assertEqual(stocktrade_mcp.BOARD_JOB.proc.args[-2:],["2026-12-15","2026-12-14"])
+            clock.return_value = 300
+            self.assertEqual(execute("rank_candidates",{}),first)
+            self.command.assert_called_once()
+            self.serve(self.board())
+            clock.return_value = 301
+            self.assertFalse(execute("compare_industries",{})["stale"])
+            self.assertEqual(self.command.call_count,2)
+
+    def test_year_start_and_repeat_sample_keep_the_prior_distinct_day(self):
+        self.calendar.side_effect = None
+        self.calendar.return_value = year_sample(2025)
+        self.now.return_value = AT.replace(month=1,day=5)
+        self.serve(dict(self.board(),day="2026-01-05",target_date="2026-01-05",previous_day=""))
+        execute("rank_candidates",{})
+        self.calendar.assert_called_once_with(2026)
+        self.assertEqual(stocktrade_mcp.BOARD_JOB.proc.args[-2:],["2026-01-05","2025-12-31"])
+        for day in (6,7):
+            self.now.return_value = AT.replace(month=1,day=day)
+            self.serve(dict(self.board(),day="2026-01-06",target_date=f"2026-01-0{day}",previous_day="",stale=day==7))
+            current = execute("rank_candidates",{})
+            self.assertEqual(current["previous_day"],"2026-01-05")
+            self.assertEqual(current["rows"][0]["previous"]["rank"],1)
+
+
 class StdioTests(unittest.IsolatedAsyncioTestCase):
     async def test_discovery_and_safe_rejection(self):
         # 通过真实子进程覆盖两代协议。非法输入必须在访问行情源之前被拒绝。
@@ -283,7 +406,8 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             async with Client(server,mode=mode,read_timeout_seconds=15) as client:
                 self.assertEqual(client.server_info.version,APP_VERSION)
                 tools = (await client.list_tools()).tools
-                self.assertEqual({t.name for t in tools},{"get_quotes","get_daily_bars","run_backtest"})
+                self.assertEqual({t.name for t in tools},
+                    {"get_quotes","get_daily_bars","run_backtest","rank_candidates","compare_industries"})
                 for tool in tools:
                     self.assertTrue(tool.annotations.read_only_hint)
                     self.assertFalse(tool.input_schema["additionalProperties"])
