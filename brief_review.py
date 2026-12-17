@@ -40,7 +40,7 @@ def observe(history, plan, at, quotes, calendar, samples=None):
         if row["signal"] and row["side"]=="buy" and sample and sample["previous"]>0:
             point["window"] = dict(start=sample["start"],end=sample["end"],
                 low=sample["minimum"],high=sample["maximum"],
-                ratio=round(sample["last"]/sample["previous"],4))
+                ratio=sample["last"]/sample["previous"])
         updated[code] = _recent([*entries,point])
     return updated
 

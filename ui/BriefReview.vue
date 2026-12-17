@@ -23,6 +23,8 @@ watch([()=>props.study.id,()=>state.value?.at.slice(0,16),()=>state.value?.study
   ()=>state.value?.alerts[0]?.id,()=>state.value?.reports[0]?.id],()=>load(),{immediate:true})
 const time=(s?:string)=>s?s.slice(0,19).replace('T',' '):'时间未记录'
 const dailyPrice=(n?:number)=>n==null?'—':price(Math.round(n*10000))
+// 此窗口仅用于放量信号，极小的增量不能舍入成持平。
+const volumeText=(ratio:number)=>ratio<1.00005?'成交量略高于前 5 分钟':'成交量为前 5 分钟的 '+Number(ratio.toFixed(4))+' 倍'
 </script>
 
 <template>
@@ -78,7 +80,7 @@ const dailyPrice=(n?:number)=>n==null?'—':price(Math.round(n*10000))
               <time>{{time(o.time)}}</time>　{{o.label}}
               <p v-if="o.price!=null">报价 {{price(o.price)}} 元 · {{o.source||'来源未记录'}} · {{time(o.quoteTime)}}</p>
               <p v-if="o.window">{{o.window.start.slice(11,16)}}–{{o.window.end.slice(11,16)}} 分钟采样价
-                {{price(o.window.low)}}–{{price(o.window.high)}} 元 · 成交量为前 5 分钟的 {{o.window.ratio}} 倍</p>
+                {{price(o.window.low)}}–{{price(o.window.high)}} 元 · {{volumeText(o.window.ratio)}}</p>
             </li>
           </ol>
           <p v-else>没有留存观察记录，不能据此判断是否触发。</p>

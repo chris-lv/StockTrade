@@ -51,6 +51,14 @@ def watch(study, at, price, ignored=False):
 
 
 class BriefReviewTests(unittest.TestCase):
+    def test_small_volume_increase_is_not_rounded_to_flat(self):
+        at = moment("10:00")
+        live,quotes = watch(plan(),at,100000)
+        sample = dict(start=moment("09:54").isoformat(),end=moment("09:59").isoformat(),
+                      minimum=100000,maximum=100000,last=99999,previous=99998)
+        history = brief_review.observe({},live,at,quotes,{},{CODE:sample})
+        self.assertGreater(history[CODE][0]["window"]["ratio"],1)
+
     def test_observed_even_without_alert_and_later_ignored(self):
         study = plan()
         at = moment("10:00")
