@@ -4,7 +4,7 @@
 
 StockTrade 把行情、自选、持仓和交易日简报放在一个桌面窗口里。账户数据保存在本机 SQLite 数据库中，无需部署服务端。行情查询需要联网，生成本地简报无需 API Key。
 
-**v0.10.0 开发版** 在「智能研究 → 公开比较」提供候选评分、行业比较和跨日贡献变化。外部 AI 也能用两个新工具查询同一套公开指标。下方最新正式版仍为 v0.9.1，包含行情、日线和回测三个 MCP 工具。
+**v0.10.0** 新增「智能研究 → [公开比较](#公开比较的口径)」。查看候选评分、行业排名和各项得分变化，或让外部 AI 通过 [MCP 只读工具](#接入和停用) 查询同一套公开指标。
 
 > 应用不连接券商，也不会下单。价格区间、数量和止盈止损线是根据行情快照与个人参数计算的参考值。数据可能延迟，实际资金、持仓和可卖数量请以券商记录为准。
 
@@ -14,6 +14,7 @@ StockTrade 把行情、自选、持仓和交易日简报放在一个桌面窗口
 
 | 版本 | macOS · Apple Silicon | Windows · x64 | 文件校验 |
 | --- | --- | --- | --- |
+| [v0.10.0](https://github.com/chris-lv/StockTrade/releases/tag/v0.10.0) | [下载 DMG](https://github.com/chris-lv/StockTrade/releases/download/v0.10.0/StockTrade-0.10.0-macOS-arm64.dmg) | [下载 ZIP](https://github.com/chris-lv/StockTrade/releases/download/v0.10.0/StockTrade-0.10.0-Windows-x64.zip) | [SHA256SUMS.txt](https://github.com/chris-lv/StockTrade/releases/download/v0.10.0/SHA256SUMS.txt) |
 | [v0.9.1](https://github.com/chris-lv/StockTrade/releases/tag/v0.9.1) | [下载 DMG](https://github.com/chris-lv/StockTrade/releases/download/v0.9.1/StockTrade-0.9.1-macOS-arm64.dmg) | [下载 ZIP](https://github.com/chris-lv/StockTrade/releases/download/v0.9.1/StockTrade-0.9.1-Windows-x64.zip) | [SHA256SUMS.txt](https://github.com/chris-lv/StockTrade/releases/download/v0.9.1/SHA256SUMS.txt) |
 | [v0.9.0](https://github.com/chris-lv/StockTrade/releases/tag/v0.9.0) | [下载 DMG](https://github.com/chris-lv/StockTrade/releases/download/v0.9.0/StockTrade-0.9.0-macOS-arm64.dmg) | [下载 ZIP](https://github.com/chris-lv/StockTrade/releases/download/v0.9.0/StockTrade-0.9.0-Windows-x64.zip) | [SHA256SUMS.txt](https://github.com/chris-lv/StockTrade/releases/download/v0.9.0/SHA256SUMS.txt) |
 | [v0.8.1](https://github.com/chris-lv/StockTrade/releases/tag/v0.8.1) | [下载 DMG](https://github.com/chris-lv/StockTrade/releases/download/v0.8.1/StockTrade-0.8.1-macOS-arm64.dmg) | [下载 ZIP](https://github.com/chris-lv/StockTrade/releases/download/v0.8.1/StockTrade-0.8.1-Windows-x64.zip) | [SHA256SUMS.txt](https://github.com/chris-lv/StockTrade/releases/download/v0.8.1/SHA256SUMS.txt) |
@@ -21,11 +22,11 @@ StockTrade 把行情、自选、持仓和交易日简报放在一个桌面窗口
 - **Mac**　适用于 M 系列芯片。打开磁盘映像，将 `StockTrade.app` 拖到「应用程序」。
 - **Windows**　将便携包完整解压到一个新目录，双击 `StockTrade\StockTrade.exe`。请保留同目录的 `StockTradeMCP.exe` 和 `_internal` 文件夹。
 - **升级**　先在「偏好设置 → 行情与数据」备份，从托盘选择「退出并停止任务」，断开使用旧入口的 AI 客户端，再替换应用。账户库与安装目录分开存放。
-- **外部 AI**　v0.9.1 可从「偏好设置 → MCP 接入」[复制客户端配置](#接入和停用)，无需另装 Python。已使用源码入口的用户可继续沿用原配置。v0.9.0 的桌面包不含 MCP 入口，需另下 [v0.9.0 源码 ZIP](https://github.com/chris-lv/StockTrade/archive/refs/tags/v0.9.0.zip)。
+- **外部 AI**　v0.9.1 及以上版本可从「偏好设置 → MCP 接入」[复制客户端配置](#接入和停用)，无需另装 Python。已使用源码入口的用户可继续沿用原配置。v0.9.0 的桌面包不含 MCP 入口，需另下 [v0.9.0 源码 ZIP](https://github.com/chris-lv/StockTrade/archive/refs/tags/v0.9.0.zip)。
 
 桌面包未使用开发者证书签名，Mac 版也未经过 Apple 公证。系统可能提示无法验证开发者。请确认下载来源，并核对文件的 SHA-256 校验值。校验不一致时请勿运行。
 
-在下载目录中，macOS 可执行 `shasum -a 256 StockTrade-0.9.1-macOS-arm64.dmg`，Windows PowerShell 可执行 `Get-FileHash .\StockTrade-0.9.1-Windows-x64.zip -Algorithm SHA256`。将结果与对应版本校验文件中的同名记录比较。
+在下载目录中，macOS 可执行 `shasum -a 256 StockTrade-0.10.0-macOS-arm64.dmg`，Windows PowerShell 可执行 `Get-FileHash .\StockTrade-0.10.0-Windows-x64.zip -Algorithm SHA256`。将结果与对应版本校验文件中的同名记录比较。
 
 ## 从源码启动
 
