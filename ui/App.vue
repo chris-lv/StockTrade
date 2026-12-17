@@ -10,6 +10,7 @@ import Settings from './Settings.vue'
 import Screen from './Screen.vue'
 import Research from './Research.vue'
 import Review from './Review.vue'
+import BriefReview from './BriefReview.vue'
 import {
   state as st, send, setupBridge, chart, labels, notice, toast, selected, working, fmt, signed,
   price, pct, amount, tone, stamp, dateText, delta, quoteStatus, type Watched,
@@ -115,6 +116,10 @@ function commitMovement(){
   send('recordMovement',change.value)
 }
 const report=computed(()=>st.value?.reports.find(r=>r.id===rid.value)||st.value?.reports[0])
+function selectReport(id:number){
+  rid.value=id
+  scroll.value?.scrollTo(0,0)
+}
 // 旧简报只有一段摘要，新简报按自然段展示本机计算的计划与行业依据。
 const sections=computed(()=>report.value?.local_text.split('\n\n')||[])
 const edit=ref({name:'',code:'',shares:0,cost:0,above:null as number|null,below:null as number|null,loss:null as number|null,groupname:''})
@@ -469,14 +474,15 @@ onUnmounted(()=>window.removeEventListener('keydown',key))
         <div v-if="pending" class="tip"><RefreshCw class="spin" :size="16"/>正在获取快照或生成 AI 解读，离开本页后会继续处理。</div>
         <div class="report-layout" v-if="report">
           <article class="panel history">
-            <button v-for="r in st.reports" :key="r.id" :class="{chosen:r.id===report.id}" @click="rid=r.id">
+            <button v-for="r in st.reports" :key="r.id" :class="{chosen:r.id===report.id}" @click="selectReport(r.id)">
               <div class="between"><b>{{r.title}}</b><span class="tiny">{{r.task_key?'定时':'手动'}}</span></div>
               <p>{{stamp(r.created)}} · {{r.status}}</p>
             </button>
           </article>
-          <article class="panel article stack">
+          <article class="panel article stack" :key="report.id">
             <h2>{{report.title}}</h2>
             <div class="row muted wrap">{{report.created.slice(0,19).replace('T',' ')}} <span class="badge">{{ report.source }}</span></div>
+            <BriefReview v-if="report.study" :study="report.study" @select="selectReport"/>
             <details v-if="report.study" class="study-log">
               <summary>计划留档 #{{report.id}} · {{report.study.items.length}} 项 · 查看原始条件</summary>
               <p>复核 {{report.study.day||'待核对'}} {{report.study.start}}–{{report.study.end}} · 单笔预算 {{report.study.settings.risk}}% · 单只上限 {{report.study.settings.single}}%</p>

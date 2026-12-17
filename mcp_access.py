@@ -9,7 +9,7 @@ import subprocess
 import sys
 from zoneinfo import ZoneInfo
 
-APP_VERSION = "0.10.0"
+APP_VERSION = "0.11.0"
 TOOLS = {"get_quotes", "get_daily_bars", "run_backtest", "rank_candidates", "compare_industries"}
 SAMPLE = "600036.SH"
 

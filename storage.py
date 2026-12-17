@@ -384,7 +384,8 @@ class Store:
                 return None
             if study is not None:
                 # 与简报原子保存，跟踪、忽略和提醒单独记录，避免改写历史建议。
-                self._put_setting("study."+str(cursor.lastrowid),dict(study,id=cursor.lastrowid,title=slot["name"]))
+                self._put_setting("study."+str(cursor.lastrowid),dict(study,id=cursor.lastrowid,
+                    title=slot["name"],kind=slot.get("kind","")))
             return cursor.lastrowid
 
     def latest_study(self):
@@ -396,13 +397,18 @@ class Store:
         return [json.loads(r[0]) for r in self.user.execute("""SELECT p.data FROM reports r
             JOIN prefs p ON p.id='study.'||r.id ORDER BY r.id DESC LIMIT 60""")]
 
-    def study_events(self, rid):
+    def study_timeline(self, rid):
+        # 冷却期会合并提醒，事件只表示本机已记下的提醒，不能还原全部观察。
         prefix = f"study.event.{int(rid)}."
         events = {}
         for key,data in self.user.execute("SELECT id,data FROM prefs WHERE id GLOB ? ORDER BY id",(prefix+"*",)):
             code,stamp = key[len(prefix):][:9],key[len(prefix)+10:]
-            events.setdefault(code,(json.loads(data),stamp))
+            events.setdefault(code,[]).append(dict(time=stamp,label=json.loads(data)))
         return events
+
+    def study_events(self, rid):
+        # 效果追踪仍只取每个代码首次入库的提醒，复盘观察不参与统计。
+        return {c:(rows[0]["label"],rows[0]["time"]) for c,rows in self.study_timeline(rid).items()}
 
     def research_log(self):
         return [json.loads(r[0]) for r in self.user.execute(
