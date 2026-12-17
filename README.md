@@ -4,7 +4,7 @@
 
 StockTrade 把行情、自选、持仓和交易日简报放在一个桌面窗口里。账户数据保存在本机 SQLite 数据库中，无需部署服务端。行情查询需要联网，生成本地简报无需 API Key。
 
-**v0.11.0 开发版** 在「研究简报 → [计划复盘](#计划复盘)」串起原始条件、盘中变化、提醒和次日表现。正式下载仍为 **v0.10.0**，包含[公开比较](#公开比较的口径)和五项 [MCP 只读工具](#接入和停用)。
+**v0.11.0** 新增「研究简报 → [计划复盘](#计划复盘)」。从盘后简报回到盘前计划，核对当时的报价、盘中条件变化、提醒记录和次日表现。复盘明细保留在本机，外部 AI 仍可使用五项 [MCP 只读工具](#接入和停用)。
 
 > 应用不连接券商，也不会下单。价格区间、数量和止盈止损线是根据行情快照与个人参数计算的参考值。数据可能延迟，实际资金、持仓和可卖数量请以券商记录为准。
 
@@ -14,6 +14,7 @@ StockTrade 把行情、自选、持仓和交易日简报放在一个桌面窗口
 
 | 版本 | macOS · Apple Silicon | Windows · x64 | 文件校验 |
 | --- | --- | --- | --- |
+| [v0.11.0](https://github.com/chris-lv/StockTrade/releases/tag/v0.11.0) | [下载 DMG](https://github.com/chris-lv/StockTrade/releases/download/v0.11.0/StockTrade-0.11.0-macOS-arm64.dmg) | [下载 ZIP](https://github.com/chris-lv/StockTrade/releases/download/v0.11.0/StockTrade-0.11.0-Windows-x64.zip) | [SHA256SUMS.txt](https://github.com/chris-lv/StockTrade/releases/download/v0.11.0/SHA256SUMS.txt) |
 | [v0.10.0](https://github.com/chris-lv/StockTrade/releases/tag/v0.10.0) | [下载 DMG](https://github.com/chris-lv/StockTrade/releases/download/v0.10.0/StockTrade-0.10.0-macOS-arm64.dmg) | [下载 ZIP](https://github.com/chris-lv/StockTrade/releases/download/v0.10.0/StockTrade-0.10.0-Windows-x64.zip) | [SHA256SUMS.txt](https://github.com/chris-lv/StockTrade/releases/download/v0.10.0/SHA256SUMS.txt) |
 | [v0.9.1](https://github.com/chris-lv/StockTrade/releases/tag/v0.9.1) | [下载 DMG](https://github.com/chris-lv/StockTrade/releases/download/v0.9.1/StockTrade-0.9.1-macOS-arm64.dmg) | [下载 ZIP](https://github.com/chris-lv/StockTrade/releases/download/v0.9.1/StockTrade-0.9.1-Windows-x64.zip) | [SHA256SUMS.txt](https://github.com/chris-lv/StockTrade/releases/download/v0.9.1/SHA256SUMS.txt) |
 | [v0.9.0](https://github.com/chris-lv/StockTrade/releases/tag/v0.9.0) | [下载 DMG](https://github.com/chris-lv/StockTrade/releases/download/v0.9.0/StockTrade-0.9.0-macOS-arm64.dmg) | [下载 ZIP](https://github.com/chris-lv/StockTrade/releases/download/v0.9.0/StockTrade-0.9.0-Windows-x64.zip) | [SHA256SUMS.txt](https://github.com/chris-lv/StockTrade/releases/download/v0.9.0/SHA256SUMS.txt) |
@@ -26,7 +27,7 @@ StockTrade 把行情、自选、持仓和交易日简报放在一个桌面窗口
 
 桌面包未使用开发者证书签名，Mac 版也未经过 Apple 公证。系统可能提示无法验证开发者。请确认下载来源，并核对文件的 SHA-256 校验值。校验不一致时请勿运行。
 
-在下载目录中，macOS 可执行 `shasum -a 256 StockTrade-0.10.0-macOS-arm64.dmg`，Windows PowerShell 可执行 `Get-FileHash .\StockTrade-0.10.0-Windows-x64.zip -Algorithm SHA256`。将结果与对应版本校验文件中的同名记录比较。
+在下载目录中，macOS 可执行 `shasum -a 256 StockTrade-0.11.0-macOS-arm64.dmg`，Windows PowerShell 可执行 `Get-FileHash .\StockTrade-0.11.0-Windows-x64.zip -Algorithm SHA256`。将结果与对应版本校验文件中的同名记录比较。
 
 ## 从源码启动
 
@@ -121,16 +122,16 @@ python main.py
 
 ### 计划复盘
 
-在「研究简报」选择一份留有计划的简报。先看「计划复盘」，展开标的查看证据，再用「计划留档」核对原始条件。以下功能自 v0.11.0 开发版提供。
+在「研究简报」选择一份留有计划的简报。先看「计划复盘」，展开标的查看证据，再用「计划留档」核对原始条件。旧简报仅展示当时已有的证据。
 
 | 时间 | 复核方法 |
 | --- | --- |
 | 盘前 | 核对计划日、买入观察窗口、快照来源与报价时间。计划生成时间和报价时间可能跨日。持仓风险线在连续竞价时复核，不受新仓窗口限制。 |
-| 盘中 | 只有最新计划参与盯盘。查看观察区间、已记录的信号、条件失效或忽略。新仓信号附带当时的 5 分钟采样价格范围及相对前 5 分钟的成交量倍数。应用按标的记录状态变化，保留每天各类首次信号、要求重新生成及忽略记录，另保留最近 8 次变化。 |
+| 盘中 | 只有最新计划参与盯盘。查看观察区间、已记录的信号、条件失效或忽略。新仓信号附带当时的 5 分钟采样价格范围及相对前 5 分钟的成交量倍数。每个标的保留每天各类信号、要求重新生成和忽略状态的首次记录，另保留最近 8 次变化。 |
 | 盘后 | 午间、下午和盘后简报会汇总已有的当日触发与提醒。相同标的在不同计划中分开统计。点击「关联简报」查看同一生成日或计划日的记录。14:40 起新仓计划转向下一已知交易日，持仓提醒仍按实际发生日统计。 |
 | 次日 | 取每份计划中每个标的首次有据可查的信号或提醒，查其后第一个交易日。对照值为当天收盘价相对开盘价的涨跌幅，不含费用。缺日线、未收盘、无成交或日历未确认时不计算，不用更晚的交易日补位。 |
 
-同日同标的同类提醒可能在冷却期内合并。**没有提醒记录，无法据此判断条件是否曾经满足。** 提醒记录无法证明系统已送达或实际成交。旧简报仅展示已有证据，不用日线倒推盘中信号。策略验证仍按原有首次提醒口径统计。
+同日同标的同类提醒可能在冷却期内合并。**没有提醒记录，无法据此判断条件是否曾经满足。** 提醒记录无法证明系统已送达或实际成交。应用不会用日线倒推盘中信号。策略验证仍按原有首次提醒口径统计。
 
 打开复盘只读本地记录和行情缓存。到期但缺少有效日线时，点击「更新次日日线」会向行情源查询本份简报中待补标的的公开代码。复盘明细不会加入云端模型请求、系统通知或 MCP 工具。
 
