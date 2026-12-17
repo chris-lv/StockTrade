@@ -674,6 +674,12 @@ def local_report(slot, at, calendar, quotes, watched, cfg, refreshed, question="
              and usable(q,at,calendar,days)}
     sectors,leaders = sector_view(valid,baseline or {},days)
     actions = action_plan(at,calendar,valid,watched,plan,funds,bought or {},leaders,pool,record)
+    if record is not None:
+        # 生成时间与每只证券的报价时间可能跨日，留存实际采用的快照来源。
+        record["phase"] = state
+        for item in record["items"]:
+            quote = valid[item["code"]]
+            item.update(quoteTime=quote["time"],source=quote["source"])
     if slot["id"]=="start":
         actions.append("开盘后复核 · 仅本机\n"+(
             "持仓风险优先，先核对触发条件再决定是否调整。" if risk else

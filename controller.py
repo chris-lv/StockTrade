@@ -7,6 +7,7 @@ from time import monotonic
 from PySide6.QtCore import QObject, QTimer, Signal, Slot, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
+import brief_review
 import market
 import mcp_access
 import public_research
@@ -44,6 +45,7 @@ class Desk(QObject):
         self.sync_note = ""
         self.pool_day = store.cached("pool.screen",{}).get("day","")
         self.study = store.latest_study()
+        self.brief_id = None
         self.fresh = {}
         self.received = {}
         self.samples = {}
@@ -103,8 +105,19 @@ class Desk(QObject):
         return reports.live_plan(self.study,at,self.calendar,self.fresh,watched,
             self.db.setting("portfolio.funds"),self.cfg["plan"],self.samples,flags)
 
+    def remember_review(self, plan, at):
+        if not plan or not plan["items"]:
+            return
+        key = "study.review."+str(plan["id"])
+        before = self.db.setting(key,{})
+        after = brief_review.observe(before,plan,at,self.fresh,self.calendar,self.samples)
+        if after!=before:
+            self.db.set_setting(key,after)
+
     def review_quotes(self, at, minutes=True):
         plan = self.today(at,self.db.positions(at.date()))
+        # 先记实际复核，再执行跨简报冷却。没有提醒时仍可回看条件变化。
+        self.remember_review(plan,at)
         if not plan or market.phase(at,self.calendar)!="连续竞价":
             return
         for row in plan["items"]:
@@ -418,6 +431,32 @@ class Desk(QObject):
         if not self.launch("bao",lambda:market.bao_request(kind,market.now(),self.calendar.copy()),done,failed):
             raise ValueError("BaoStock 正在串行同步，请等待完成")
 
+    def day_recap(self, at):
+        """在新计划接替之前，固定当日已有的复核证据，后续回看不重算这段摘要。"""
+        day = str(at.date())
+        plans,signals,alerts = 0,0,0
+        for study in self.db.recent_studies():
+            if day not in (study["day"],study["created"][:10]) or not study["items"]:
+                continue
+            rid = study["id"]
+            history = self.db.setting(f"study.review.{rid}",{})
+            events = self.db.study_timeline(rid)
+            # 持仓在生成日也可能触线，必须按事件日期归属，不能只看买入复核日。
+            codes = {c for c,rows in history.items()
+                     if any(p["signal"] and p["time"][:10]==day for p in rows)}
+            for code,rows in events.items():
+                count = sum(e["time"][:10]==day for e in rows)
+                if count:
+                    codes.add(code)
+                    alerts += count
+            plans += 1
+            signals += len(codes)
+        if not plans:
+            return ""
+        return (f"\n\n当日复核 · 截至 {at:%H:%M} · 仅本机\n"
+                f"近期留档中有 {plans} 份相关计划，{signals} 项有当日触发记录，记录提醒 {alerts} 次。"
+                "同一标的按计划分别统计。缺记录不能排除触发，提醒也不代表成交。")
+
     def report(self,slot,key,cloud,question):
         cfg = self.cfg
         vendor = cfg["provider"]
@@ -453,6 +492,9 @@ class Desk(QObject):
                 self.db.bought_today(at.date()),baseline,record)
             allow = cloud and self.cfg is cfg and any(c in data for c in market.INDICES)
             reason = "无可用指数快照或设置已变更，未调用云端" if cloud and not allow else ""
+            # 云端提示词已单独生成，复盘摘要只附在本机存档中。
+            if at.hour>=15 or slot["kind"] in ("midday","afternoon","close"):
+                local += self.day_recap(at)
             rid = self.db.new_report(key,slot,at,local,context,reason,allow,record)
             if not rid:
                 return
@@ -580,6 +622,53 @@ class Desk(QObject):
             self.notice.emit("研究结果已保存在本机" if record["items"] else "已保留原文，格式不完整，未计入统计","info")
         self.launch("ai.research",lambda:reports.generate(vendor,model,messages,self.keys,cfg["profiles"][vendor]),ready)
 
+    def show_brief_review(self, rid, refresh=False):
+        # 只接受当前历史列表内的报告 ID，证券代码和复核日期均从本机原档提取。
+        studies = self.db.recent_studies()
+        study = next((s for s in studies if s["id"]==rid),None)
+        if type(rid) is not int or not study:
+            raise ValueError("请重新选择有计划留档的简报")
+        self.brief_id = rid
+        at = market.now()
+        latest = bool(self.study and self.study["id"]==rid)
+        live = self.today(at,self.db.positions(at.date())) if latest else None
+        history = self.db.setting(f"study.review.{rid}",{})
+        events = self.db.study_timeline(rid)
+        signals = brief_review.signal_codes(history,events)
+        charts = {r["code"]:self.db.cached("chart."+r["code"]) for r in study["items"]
+                  if r["code"] in signals}
+        review = brief_review.build(study,at,self.calendar,history,events,
+            self.db.setting(f"study.flags.{rid}",{}),charts,latest,live)
+
+        # 盘后简报的计划日可能已滚到次日，仍需能直接回看当日上午的计划。
+        dates = {study["created"][:10],study["day"]} - {""}
+        related = []
+        for other in studies:
+            oid = other["id"]
+            if oid==rid or (other["created"][:10] not in dates and other["day"] not in dates):
+                continue
+            alerts = self.db.study_timeline(oid)
+            observed = brief_review.signal_codes(self.db.setting(f"study.review.{oid}",{}),alerts)
+            related.append(dict(id=oid,title=other["title"],created=other["created"],day=other["day"],
+                start=other["start"],end=other["end"],count=len(other["items"]),
+                signals=len(observed),alerts=sum(map(len,alerts.values()))))
+        self.result.emit("briefReview",dump(dict(review,related=related)))
+        if not refresh or "briefReview" in self.busy:
+            return
+        pending = [r["code"] for r in review["items"] if r["code"] in signals and
+                   r["next"]["anchor"] and r["next"]["day"] and r["next"]["day"]<=review["cutoff"]
+                   and r["next"].get("change") is None and market.code_of(r["code"])==r["code"]]
+        if not pending:
+            self.notice.emit("暂无到期且缺少日线的标的","info")
+            return
+        calendar = self.calendar
+        def ready(data):
+            updated = sum(self.save_chart(data[c]) for c in pending if c in data and data[c]["code"]==c)
+            if self.brief_id==rid:
+                self.show_brief_review(rid)
+            self.notice.emit(f"更新日线 {updated} / {len(pending)}，缺失日期不顺延","info")
+        self.launch("briefReview",lambda:strategy.fetch_charts(pending,calendar),ready)
+
     def show_review(self, refresh=False):
         items = strategy.candidates(self.db)
         saved = self.db.setting("lab.outcomes",{})
@@ -696,6 +785,12 @@ class Desk(QObject):
             elif action=="article":
                 if not research.valid_url(v["url"]) or not QDesktopServices.openUrl(QUrl(v["url"])):
                     raise ValueError("未能打开原文，请核对链接或系统浏览器")
+            elif action=="briefReview":
+                if type(v) is not dict or v.keys()-{"id","refresh"} or type(v.get("refresh",False)) is not bool:
+                    raise ValueError("请核对简报复盘参数")
+                self.show_brief_review(v.get("id"),v.get("refresh",False))
+                if not v.get("refresh"):
+                    return
             elif action=="review":
                 self.show_review(v.get("refresh") is True)
             elif action=="paper":
@@ -798,6 +893,12 @@ class Desk(QObject):
                 self.db.set_setting("backup.at",market.now().isoformat(timespec="seconds"))
             else:
                 raise ValueError("操作不可用")
+            if action in ("track","saveFunds","saveWatch","archive","recordMovement","config"):
+                # 保存后即使立刻换了计划，也能回看忽略或失效。设置操作本身不产生行情信号。
+                at = market.now()
+                plan = self.today(at,self.db.positions(at.date()))
+                if plan:
+                    self.remember_review(dict(plan,items=[r for r in plan["items"] if not r["signal"]]),at)
         except ValueError as exc:
             self.notice.emit(str(exc)[:140],"error")
         except Exception:
