@@ -71,6 +71,7 @@ class AccessTests(unittest.TestCase):
         self.assertFalse(result["online"])
         self.assertEqual([(row["label"], row["status"]) for row in result["checks"]],
                          [("协议握手","ok"), ("只读工具","ok")])
+        self.assertIn("5 项工具", result["checks"][-1]["detail"])
 
 
 if __name__ == "__main__":

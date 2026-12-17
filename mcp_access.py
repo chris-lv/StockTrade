@@ -9,8 +9,8 @@ import subprocess
 import sys
 from zoneinfo import ZoneInfo
 
-APP_VERSION = "0.9.1"
-TOOLS = {"get_quotes", "get_daily_bars", "run_backtest"}
+APP_VERSION = "0.10.0"
+TOOLS = {"get_quotes", "get_daily_bars", "run_backtest", "rank_candidates", "compare_industries"}
 SAMPLE = "600036.SH"
 
 
@@ -111,7 +111,7 @@ async def _probe(command, online, add):
             data = result["structuredContent"]
             if result.get("isError") is not True or data.get("error") != "invalid_arguments" or data.get("field") != "code":
                 raise ValueError
-            add("只读工具", "ok", "发现 3 项工具，已正确拒绝不支持的指数回测。")
+            add("只读工具", "ok", f"发现 {len(TOOLS)} 项工具，已正确拒绝不支持的指数回测。")
         if online:
             for number, stage, name, args in (
                 (4, "公开行情", "get_quotes", dict(codes=[SAMPLE])),

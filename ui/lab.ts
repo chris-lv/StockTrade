@@ -9,6 +9,23 @@ type Industry = {name:string,standard:string,count:number,pct:number,up:number,a
   leaders:{code:string,name:string,pct:number}[]}
 type Rank = {day:string,count:number,universe:number,breadth:number|null,rows:Ranked[],industryDay:string,
   industries:Industry[],selected?:Ranked,mix:Record<string,number>,defaults:Record<string,number>}
+// 公开榜使用元和固定因子，不复用带持仓市值与个人权重的本地榜类型。
+type Scores = Record<string,number|null>
+type PublicScore = {rank:number,score:number,coverage:number,contributions:Scores,industry:string}
+type PublicStock = PublicScore & {
+  code:string,name:string,price_yuan:number,pct:number,amount_yuan:number,turnover:number,
+  pe:number|null,median_pe:number|null,parts:Scores,missing:Record<string,string>,previous:PublicScore|null
+}
+type IndustrySample = {rank:number,pct:number,count:number}
+type PublicIndustry = IndustrySample & {
+  name:string,up:number,amount_yuan:number,median_pe:number|null,
+  leaders:{code:string,name:string,pct:number}[],previous:IndustrySample|null
+}
+type PublicResearch = {
+  day:string,target_date:string,stale:boolean,source:string,rule_version:string,previous_day:string,
+  industry_day:string,standard:string,universe:number,count:number,breadth:number,classified:number,
+  weights:Record<string,number>,rows:PublicStock[],industries:PublicIndustry[]
+}
 type Headline = {title:string,time:string,source:string,url:string,tag:string,code:string}
 type Headlines = {time:string,rows:Headline[]}
 type Rotation = {code:string,name:string,source?:string,one:number,five:number,twenty:number,previous:number,move:number,series:number[]}
@@ -32,10 +49,11 @@ type Test = {args:{kind:string,code:string,initial:number,fast:number,slow:numbe
   trades:{signal:string,day:string,side:string,qty:number,price:number,fees:number,profit:number|null}[]}
 
 export const rank=shallowRef<Rank>(),feeds=shallowRef<Feeds>(),diagnosis=shallowRef<Diagnosis>()
+export const publicResearch=shallowRef<PublicResearch|{error:string,message:string,target_date:string}>()
 export const analysis=shallowRef<Analysis>(),review=shallowRef<Review>(),paper=shallowRef<Paper>(),backtest=shallowRef<Test>()
 // 各页结果随请求单独更新，避免大列表跟随行情心跳反复序列化。
 export const backtestIssue=shallowRef('')
-const results={ranking:rank,feeds,diagnosis,analysis,review,paper,backtest,backtestIssue}
+const results={ranking:rank,publicResearch,feeds,diagnosis,analysis,review,paper,backtest,backtestIssue}
 export function receiveLab(name:string,raw:string){
   if(Object.hasOwn(results,name))results[name as keyof typeof results].value=JSON.parse(raw)
 }

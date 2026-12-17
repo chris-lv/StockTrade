@@ -9,6 +9,7 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication
 
 import market
 import mcp_access
+import public_research
 import reports
 import research
 import strategy
@@ -50,6 +51,7 @@ class Desk(QObject):
         self.pool_view = "screen"
         self.research_focus = ""
         self.lab_open = False
+        self.public_revision = 0
         self.backup_attempt = ""
         self.has_tray = False
         self.finished.connect(self.finish, Qt.ConnectionType.QueuedConnection)
@@ -321,16 +323,63 @@ class Desk(QObject):
             if kind=="screen":
                 if data["day"]<self.pool_day:
                     raise ValueError("保留已同步的较新日线")
-                self.pool_day = data["day"]
+                # 只在跨日时保存旧行情。当天重刷和修改个人设置都不能移动比较基准。
+                if self.pool_day and data["day"]>self.pool_day:
+                    self.db.cache("pool.previous",self.db.cached("pool.screen"))
             source = "BaoStock" if kind=="screen" else "、".join(sorted({q["source"] for q in data["rows"]}))
             data.update(source=source,
                         fetched=market.now().isoformat(timespec="seconds"))
             self.db.cache("pool."+kind,data)
-            if kind=="screen" and self.lab_open:
-                self.ranking()
+            if kind=="screen":
+                self.pool_day = data["day"]
+                if self.public_revision:
+                    self.public_board()
+                if self.lab_open:
+                    self.ranking()
         current = data or self.db.cached("pool."+kind,dict(rows=[],day=""))
         if self.pool_view==kind:
             self.result.emit("pool",dump(dict(kind=kind,industries=reports.industry_strength(current),**current)))
+
+    def public_board(self):
+        # SQLite 在主线程读取。全榜排序和序列化放在工作线程，合并计算期间收到的更新。
+        self.public_revision += 1
+        if "public" in self.busy:
+            return
+        revision = self.public_revision
+        target = reports.pool_day(market.now(),self.calendar) or ""
+        pool = self.db.cached("pool.screen",{})
+        previous = self.db.cached("pool.previous")
+        def ready(raw):
+            if revision!=self.public_revision:
+                self.public_board()
+            else:
+                self.result.emit("publicResearch",raw)
+        def failed(_):
+            ready(dump(dict(error="no_sample",target_date=target,message="请同步日线池，获取有效的公开样本。")))
+        self.launch("public",lambda:dump(public_research.board(pool,target,previous)),ready,failed)
+
+    def sync_public(self, previous=False):
+        target = market.historical_day(market.now(),self.calendar).isoformat()
+        if previous and (not self.pool_day or self.pool_day>target):
+            raise ValueError("请先同步有效的日线池")
+        # 只依据已确认的交易日历向前回溯。补齐上期不会覆盖当前日线池。
+        midnight = datetime.fromisoformat(self.pool_day if previous else target)
+        prior = reports.pool_day(midnight,self.calendar) or ""
+        if previous and not prior:
+            raise ValueError("请先更新交易日历，确认上一个交易日")
+        def ready(pool):
+            if previous:
+                self.db.cache("pool.previous",pool)
+                self.public_board()
+            else:
+                self.pool("screen",pool)
+                self.sync_note = ""
+        def work():
+            if previous:
+                return public_research.fetch_pool(prior)
+            return public_research.fetch_pool(target,prior)
+        if not self.launch("bao",work,ready):
+            raise ValueError("BaoStock 正在串行同步，请等待完成")
 
     def sync(self,kind,quiet=False):
         if kind=="liquid":
@@ -351,6 +400,8 @@ class Desk(QObject):
             if kind=="calendar":
                 self.calendar.update(data)
                 self.db.cache("calendar",self.calendar)
+                if self.public_revision:
+                    self.public_board()
                 if not quiet:
                     end, note = market.calendar_status(market.now(),self.calendar)
                     summary = "本年交易日历未确认" if end=="未确认" else "交易日历覆盖至 "+end
@@ -630,6 +681,10 @@ class Desk(QObject):
                 self.load_chart(v["code"])
             elif action=="research":
                 self.public_view(v.get("refresh") is True)
+            elif action=="publicResearch":
+                self.public_board()
+            elif action in ("syncPublic","publicPrevious"):
+                self.sync_public(action=="publicPrevious")
             elif action=="weights":
                 self.db.set_setting("lab.mix",research.weights(v))
                 self.ranking()
