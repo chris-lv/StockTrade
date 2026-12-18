@@ -11,6 +11,7 @@ import Screen from './Screen.vue'
 import Research from './Research.vue'
 import Review from './Review.vue'
 import BriefReview from './BriefReview.vue'
+import Performance from './Performance.vue'
 import {
   state as st, send, setupBridge, chart, labels, notice, toast, selected, working, fmt, signed,
   price, pct, amount, tone, stamp, dateText, delta, quoteStatus, type Watched,
@@ -24,7 +25,7 @@ const pages=[
   {id:'settings',name:'偏好设置',icon:Settings2}
 ]
 const page=ref('home')
-const title=computed(()=>pages.find(p=>p.id===page.value)?.name)
+const title=computed(()=>page.value==='performance'?'资金曲线与交易复盘':pages.find(p=>p.id===page.value)?.name)
 const scroll=ref<HTMLElement>(),searchInput=ref<HTMLInputElement>()
 const modal=ref(''), search=ref(''), group=ref(''), onlyPositions=ref(false)
 const slot=ref('manual'),cloud=ref(false),question=ref(''),rid=ref<number>()
@@ -235,7 +236,7 @@ onUnmounted(()=>window.removeEventListener('keydown',key))
     <nav>
       <template v-for="(p,i) in pages" :key="p.id">
         <small v-if="i===0||i===3||i===7">{{i===0?'我的市场':i===3?'研究工具':'系统'}}</small>
-        <button :class="{current:p.id===page}" @click="nav(p.id)">
+        <button :class="{current:p.id===page||(page==='performance'&&p.id==='watch')}" @click="nav(p.id)">
           <component :is="p.icon" :size="18"/>{{p.name}}<em v-if="p.id==='alerts'&&unread">{{unread}}</em>
         </button>
       </template>
@@ -409,7 +410,10 @@ onUnmounted(()=>window.removeEventListener('keydown',key))
           <div class="between wrap ledger-actions">
             <div class="row"><button class="soft" @click="modal='buy'">建仓 / 补仓</button>
               <button class="soft" @click="modal='sell'">减仓</button></div>
-            <span class="small muted">按实际转账和成交手动记账 · 不连接券商</span>
+            <div class="row wrap">
+              <span class="small muted">按实际转账和成交手动记账 · 不连接券商</span>
+              <button class="soft" @click="nav('performance')"><ChartNoAxesCombined :size="16"/>资金曲线与交易复盘</button>
+            </div>
           </div>
           <details class="ledger">
             <summary>资金与成交记录 · 最近 {{st.movements.length}} 笔</summary>
@@ -461,6 +465,7 @@ onUnmounted(()=>window.removeEventListener('keydown',key))
           </div>
         </article>
       </template>
+      <Performance v-if="page==='performance'" @back="nav('watch')" @configure="configureFunds"/>
       <Screen v-if="page==='screen'" @inspect="inspect"/>
       <Research v-if="page==='research'" :initial="target" @inspect="inspect" @navigate="nav"/>
       <Review v-if="page==='review'" :initial="target" @navigate="nav"/>

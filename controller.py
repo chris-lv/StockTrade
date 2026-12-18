@@ -10,10 +10,12 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication
 import brief_review
 import market
 import mcp_access
+import performance
 import public_research
 import reports
 import research
 import strategy
+import strategy_compare
 from chart_formula import evaluate
 from mcp_access import APP_VERSION
 from storage import dump
@@ -270,6 +272,8 @@ class Desk(QObject):
         def done(data):
             self.fresh = self.receive_quotes(codes,data)
             self.review_quotes(market.now())
+            if market.phase(market.now(),self.calendar) in ("已收盘","沪深盘后"):
+                self.record_valuation()
             missing = len(codes)-len(self.fresh)
             self.warning = f"{missing} 项行情未更新，保留已有快照" if missing else ""
             if not data:
@@ -734,13 +738,33 @@ class Desk(QObject):
                 chart = None
             if not chart and not cached:
                 raise ValueError("暂无回测所需日线")
-            return chart,strategy.backtest(args,chart or cached,day,plan,self.calendar)
+            series = chart or cached
+            result = strategy.backtest(args,series,day,plan,self.calendar)
+            result["comparison"] = strategy_compare.compare(args,series,day,plan,self.calendar)
+            return chart,result
         def ready(pair):
             chart,result = pair
             if chart:
                 self.save_chart(chart)
             self.result.emit("backtest",dump(dict(result,cached=not chart)))
         self.launch("backtest",work,ready,lambda msg:self.result.emit("backtestIssue",dump(msg)))
+
+    def valuation_quotes(self):
+        # 单股详情也会刷新报价。与账户页共用当前会话已接收的最新值，排除磁盘旧缓存。
+        quotes = self.latest(w["code"] for w in self.db.watchlist() if w["shares"])
+        return {c:q for c,q in quotes.items() if q.get("received") and self.received.get(c)==q["received"]}
+
+    def record_valuation(self, *, confirmed=False, requested=False):
+        # 估值是独立的附加记录，失败时不能让用户以为已入账的成交需要再提交。
+        try:
+            saved,message = performance.record(self.db,self.valuation_quotes(),market.now(),self.calendar,
+                                               confirmed=confirmed)
+            if requested:
+                self.notice.emit(message,"info")
+            elif saved:
+                self.result.emit("performanceChanged","{}")
+        except Exception:
+            self.notice.emit("未能保存本次估值，请检查本机账本与磁盘空间","error")
 
     @Slot(str,str)
     def command(self,action,payload):
@@ -799,6 +823,13 @@ class Desk(QObject):
                 self.show_paper(True)
             elif action=="backtest":
                 self.backtest(v)
+            elif action in ("performance","markPerformance"):
+                if action=="markPerformance":
+                    self.record_valuation(requested=True)
+                # 完整流水仅由本机复盘页按需读取，不进入日常快照、研究或 MCP。
+                self.result.emit("performance",dump(performance.review(
+                    self.db,self.valuation_quotes(),market.now(),self.calendar)))
+                return
             elif action=="previewMovement":
                 # 未确认的预览不写库，也不触发整页快照刷新。
                 try:
@@ -808,7 +839,8 @@ class Desk(QObject):
                 self.result.emit("movementPreview",dump(dict(seq=v["seq"], **answer)))
                 return
             elif action=="recordMovement":
-                self.db.movement(v,commit=True)
+                entry = self.db.movement(v,commit=True)
+                self.record_valuation(confirmed=entry["kind"] in ("buy","sell"))
                 self.result.emit("recorded","{}")
                 self.notice.emit("变动已记入本机，资金和仓位已更新","info")
             elif action=="calibrate":
@@ -826,6 +858,7 @@ class Desk(QObject):
             elif action=="saveFunds":
                 # 资金独立保存在本机，不经过简报和云端设置的请求路径。
                 self.db.save_funds(v)
+                self.record_valuation(confirmed=True)
                 self.result.emit("savedFunds","{}")
                 self.notice.emit("仓位设置已保存","info")
             elif action=="saveWatch":

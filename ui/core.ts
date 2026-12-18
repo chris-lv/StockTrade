@@ -1,4 +1,4 @@
-import { ref, shallowRef, computed } from 'vue'
+import { ref, shallowRef, computed, onMounted, onUnmounted, watch } from 'vue'
 import { receiveLab } from './lab'
 
 export type Quote = {
@@ -24,6 +24,13 @@ export type Movement={
   price?:number, fees?:number, before?:number, shares?:number, cost?:number, realized?:number
 }
 export const movementPreview=ref<{seq:number,item?:Movement,error?:string}>()
+type Valuation={
+  time:string,source:string,assets:number,principal:number,flow:number,profit:number,
+  rate:number|null,drawdown:number|null
+}
+type PerformanceReview={
+  segments:{reason:string,points:Valuation[]}[],entries:Movement[],hint:string,canMark:boolean
+}
 export type ChartData = {
   code:string, mode:string, time:string, source?:string, cached?:boolean, issue?:string,
   rows: [string,number,number,number,number,number][]
@@ -110,6 +117,24 @@ export function toast(message:string,kind='info'){
 export function send(name:string,data:unknown={}){
   bridge?.command(name,JSON.stringify(data))
 }
+// 全部流水只在复盘页打开时接收，离开后丢弃迟到的回包。
+let receivePerformance:((data:PerformanceReview)=>void)|undefined
+export function usePerformance(){
+  const data=shallowRef<PerformanceReview>()
+  const load=()=>send('performance')
+  onMounted(()=>{
+    receivePerformance=result=>data.value=result
+    load()
+  })
+  onUnmounted(()=>{receivePerformance=undefined})
+  // 报价变化时只关心能否估值，不随每次刷新重读账本。
+  watch([()=>state.value?.funds?.updated,()=>{
+    const s=state.value
+    if(s?.funds?.mode!=='auto')return ''
+    return s.watch.filter(w=>w.shares).map(w=>w.code+quoteStatus(s.quotes[w.code])).join('|')
+  }],load)
+  return data
+}
 export function evaluateLines(expressions:string[],done:(results:LineResult[])=>void){
   bridge.evaluateLines(JSON.stringify(expressions),raw=>done(JSON.parse(raw)))
 }
@@ -130,6 +155,8 @@ export function setupBridge(receive:(name:string)=>void) {
       if(name==='chart')chart.value=JSON.parse(raw)
       if(name==='pool')pool.value=JSON.parse(raw)
       if(name==='movementPreview')movementPreview.value=JSON.parse(raw)
+      if(name==='performance')receivePerformance?.(JSON.parse(raw))
+      if(name==='performanceChanged'&&receivePerformance)send('performance')
       if(name==='mcpCheck')mcpCheck.value=JSON.parse(raw)
       if(name==='savedConfig')config.value=JSON.parse(raw)
       receive(name)
