@@ -418,14 +418,105 @@ def minute_window(series, at):
                 last=volumes[-1]-volumes[5],previous=volumes[5]-volumes[0])
 
 
+def minute_feed(code):
+    key = symbol(code)
+    r = httpx.get("https://web.ifzq.gtimg.cn/appstock/app/minute/query",
+                  params={"code":key},timeout=6,trust_env=False)
+    r.raise_for_status()
+    return r.json()["data"][key]
+
+
+def parse_intraday(code, payload, at, calendar):
+    """腾讯分钟标签是区间端点。只画源数据，不把缺口摊回相邻分钟。"""
+    code = code_of(code)
+    series = payload["data"]
+    day = datetime.strptime(series["date"],"%Y%m%d").date()
+    if day > at.date() or trading_day(day,calendar) is False:
+        raise ValueError("分时日期异常")
+    fields = payload.get("qt",{}).get(symbol(code))
+    prev = as_of = None
+    if fields:
+        if fields[2] != code[:6]:
+            raise ValueError("分时标的与请求不一致")
+        stamp = datetime.strptime(fields[30],"%Y%m%d%H%M%S").replace(tzinfo=ZONE)
+        # 昨收必须来自对应交易日的同一份快照，跨日时不能使用详情页的新昨收。
+        if stamp.date()==day and stamp<=at+timedelta(seconds=5):
+            as_of = stamp.isoformat()
+            base = optional_number(fields[4])
+            if base and base>0:
+                prev = base
+    # 仅对股票和 ETF 按手换算。指数点位无法用全市场成交额除以成交量得到。
+    equity = re.fullmatch(r"(?:[56]\d{5}\.SH|(?:[01]\d{5}|30\d{4})\.SZ|(?!899)\d{6}\.BJ)",code)
+    points = {}
+    for raw in series["data"]:
+        fields = raw.split()
+        hhmm = fields[0]
+        if not re.fullmatch(r"[0-2]\d[0-5]\d",hhmm):
+            raise ValueError("分时时间异常")
+        minute = int(hhmm[:2])*60+int(hhmm[2:])
+        if not (570<=minute<=690 or 780<=minute<=900):
+            continue
+        if day==at.date() and minute>at.hour*60+at.minute+1:
+            raise ValueError("分时数据超前")
+        price = float(decimal_num(fields[1]))
+        lots = int(fields[2])
+        if price<=0 or not 0<=lots<=10**15:
+            raise ValueError("分时价格或数量异常")
+        amount = optional_number(fields[3]) if len(fields)>3 else None
+        avg = round(amount/lots/100,4) if equity and lots and amount and amount>0 else None
+        if minute in points and points[minute]!=(price,lots,avg):
+            raise ValueError("分时重复且数据冲突")
+        points[minute] = price,lots,avg
+    rows = []
+    last,total = 569,0
+    gap = False
+    for minute,(price,lots,avg) in sorted(points.items()):
+        if lots<total:
+            raise ValueError("累计成交量倒退")
+        adjacent = minute==last+1 or (last,minute)==(690,780)
+        gap |= not adjacent
+        rows.append([f"{minute//60:02d}:{minute%60:02d}",price,lots-total if adjacent else None,avg])
+        last,total = minute,lots
+    if not rows or not total:
+        raise ValueError("暂无分时成交数据")
+    notes = []
+    if day<at.date():
+        notes.append("历史分时，非当日行情")
+    elif trading_day(day,calendar) is None:
+        notes.append("交易日历待更新")
+    else:
+        clock = at.hour*60+at.minute
+        expected = 690 if 690<=clock<780 else min(clock,900)
+        if last < expected-2 or (expected==900 and last<900):
+            notes.append("分时更新延迟")
+    if gap:
+        notes.append("分钟数据有缺口")
+    if not prev:
+        notes.append("缺少同日昨收，涨跌幅不可用")
+    return dict(code=code,day=str(day),time=at.isoformat(timespec="seconds"),asOf=as_of,
+                source="腾讯行情",prev=prev,rows=rows,issue=" · ".join(notes))
+
+
+def prefer_intraday(data, cached):
+    if data["day"]!=cached["day"]:
+        return data["day"]>cached["day"]
+    if cached.get("asOf") and (data.get("asOf") or "")<cached["asOf"]:
+        return False
+    return {row[0] for row in cached["rows"]} <= {row[0] for row in data["rows"]}
+
+
+def intraday(code, calendar):
+    try:
+        payload = minute_feed(code)
+        return parse_intraday(code,payload,now(),calendar)
+    except (httpx.HTTPError,LookupError,ValueError,TypeError,AttributeError,OverflowError):
+        raise ValueError("暂无可用分时，请检查行情来源或稍后重试") from None
+
+
 def minute_checks(codes, at):
     def fetch(c):
         try:
-            key = symbol(c)
-            r = httpx.get("https://web.ifzq.gtimg.cn/appstock/app/minute/query",
-                          params={"code":key},timeout=6,trust_env=False)
-            r.raise_for_status()
-            return minute_window(r.json()["data"][key]["data"],at)
+            return minute_window(minute_feed(c)["data"],at)
         except (httpx.HTTPError,LookupError,ValueError,TypeError,AttributeError):
             return None
     with ThreadPoolExecutor(max_workers=2) as workers:

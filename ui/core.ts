@@ -1,4 +1,4 @@
-import { ref, shallowRef, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, shallowRef, computed, onMounted, onUnmounted, watch, type ComputedRef } from 'vue'
 import { receiveLab } from './lab'
 
 export type Quote = {
@@ -34,6 +34,10 @@ type PerformanceReview={
 export type ChartData = {
   code:string, mode:string, time:string, source?:string, cached?:boolean, issue?:string,
   rows: [string,number,number,number,number,number][]
+}
+export type IntradayData = {
+  code:string, day:string, time:string, source:string, prev:number|null, asOf?:string|null,
+  cached?:boolean, issue?:string, rows:[string,number,number|null,number|null][]
 }
 export type FormulaLine = {name:string,expression:string,color:string,enabled:boolean,code:string}
 export type LineResult = {values:(number|null)[],error?:string}
@@ -98,6 +102,8 @@ declare const QWebChannel: new(transport:unknown, cb:(channel:{objects:{desk:Bri
 
 export const state = shallowRef<State>()
 export const chart = shallowRef<ChartData>()
+export const intraday = shallowRef<IntradayData>()
+const refreshIntraday=ref(0)
 export const pool = shallowRef<Pool>()
 export const notice = ref({message:'', kind:''})
 export const config = ref<Setting>()
@@ -116,6 +122,44 @@ export function toast(message:string,kind='info'){
 }
 export function send(name:string,data:unknown={}){
   bridge?.command(name,JSON.stringify(data))
+}
+export function useIntraday(code:ComputedRef<string>,active:ComputedRef<boolean>){
+  const data=computed(()=>{
+    const d=intraday.value
+    if(!active.value||d?.code!==code.value)return
+    if(d.day&&state.value&&d.day<state.value.at.slice(0,10)&&!d.issue?.includes('历史分时')){
+      return {...d,issue:['历史分时，非当日行情',d.issue].filter(Boolean).join(' · ')}
+    }
+    return d
+  })
+  const loading=computed(()=>active.value&&working('intraday.'+code.value))
+  const minute=computed(()=>state.value?.at.slice(0,16))
+  let requested=''
+  function refresh(){
+    if(!active.value||!code.value||loading.value)return
+    requested=minute.value||''
+    send('intraday',{code:code.value})
+  }
+  // 只跟随当前图表。行情快照可能每几秒刷新，分时在同一分钟内只自动请求一次。
+  function auto(){
+    const s=state.value
+    if(!s?.config.auto||document.hidden||requested===minute.value)return
+    const end=['11:31','15:01'].includes(s.at.slice(11,16))&&['午间休市','已收盘'].includes(s.phase)
+    if(end||['连续竞价','收盘竞价'].includes(s.phase))refresh()
+  }
+  watch([code,active],()=>{
+    if(!active.value)return
+    intraday.value=undefined
+    refresh()
+  },{immediate:true})
+  watch(refreshIntraday,refresh)
+  watch([minute,()=>state.value?.config.auto],auto)
+  function resume(){
+    if(!document.hidden&&state.value?.config.auto&&requested!==minute.value)refresh()
+  }
+  onMounted(()=>document.addEventListener('visibilitychange',resume))
+  onUnmounted(()=>document.removeEventListener('visibilitychange',resume))
+  return {data,loading,refresh}
 }
 // 全部流水只在复盘页打开时接收，离开后丢弃迟到的回包。
 let receivePerformance:((data:PerformanceReview)=>void)|undefined
@@ -153,6 +197,8 @@ export function setupBridge(receive:(name:string)=>void) {
     bridge.result.connect((name,raw)=>{
       receiveLab(name,raw)
       if(name==='chart')chart.value=JSON.parse(raw)
+      if(name==='intraday')intraday.value=JSON.parse(raw)
+      if(name==='refreshIntraday')refreshIntraday.value++
       if(name==='pool')pool.value=JSON.parse(raw)
       if(name==='movementPreview')movementPreview.value=JSON.parse(raw)
       if(name==='performance')receivePerformance?.(JSON.parse(raw))

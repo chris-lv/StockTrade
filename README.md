@@ -4,7 +4,7 @@
 
 StockTrade 把行情、自选、持仓和交易日简报放在一个桌面窗口里。账户数据保存在本机 SQLite 数据库中，无需部署服务端。行情查询需要联网，生成本地简报无需 API Key。
 
-**v0.12.0** 在「自选与持仓」新增[资金曲线与交易复盘](#资金曲线与交易复盘)，把转账、交易费用和投资盈亏分开看。「[策略验证](#策略验证) → 策略回测」可在相同日期对照双均线、区间突破和买入持有。个人复盘数据只存本机，外部 AI 仍可使用五项 [MCP 只读工具](#接入和停用)。
+**v0.12.1** 在市场总览和行情详情加入[分时图](#分时图)。切换「分时 / 日 K / 日线走势」，查看盘中价格、涨跌幅、成交均价和分钟量。继续支持[资金曲线与交易复盘](#资金曲线与交易复盘)、[策略验证](#策略验证)和五项 [MCP 只读工具](#接入和停用)。
 
 > 应用不连接券商，也不会下单。价格区间、数量和止盈止损线是根据行情快照与个人参数计算的参考值。数据可能延迟，实际资金、持仓和可卖数量请以券商记录为准。
 
@@ -14,6 +14,7 @@ StockTrade 把行情、自选、持仓和交易日简报放在一个桌面窗口
 
 | 版本 | macOS · Apple Silicon | Windows · x64 | 文件校验 |
 | --- | --- | --- | --- |
+| [v0.12.1](https://github.com/chris-lv/StockTrade/releases/tag/v0.12.1) | [下载 DMG](https://github.com/chris-lv/StockTrade/releases/download/v0.12.1/StockTrade-0.12.1-macOS-arm64.dmg) | [下载 ZIP](https://github.com/chris-lv/StockTrade/releases/download/v0.12.1/StockTrade-0.12.1-Windows-x64.zip) | [SHA256SUMS.txt](https://github.com/chris-lv/StockTrade/releases/download/v0.12.1/SHA256SUMS.txt) |
 | [v0.12.0](https://github.com/chris-lv/StockTrade/releases/tag/v0.12.0) | [下载 DMG](https://github.com/chris-lv/StockTrade/releases/download/v0.12.0/StockTrade-0.12.0-macOS-arm64.dmg) | [下载 ZIP](https://github.com/chris-lv/StockTrade/releases/download/v0.12.0/StockTrade-0.12.0-Windows-x64.zip) | [SHA256SUMS.txt](https://github.com/chris-lv/StockTrade/releases/download/v0.12.0/SHA256SUMS.txt) |
 | [v0.11.0](https://github.com/chris-lv/StockTrade/releases/tag/v0.11.0) | [下载 DMG](https://github.com/chris-lv/StockTrade/releases/download/v0.11.0/StockTrade-0.11.0-macOS-arm64.dmg) | [下载 ZIP](https://github.com/chris-lv/StockTrade/releases/download/v0.11.0/StockTrade-0.11.0-Windows-x64.zip) | [SHA256SUMS.txt](https://github.com/chris-lv/StockTrade/releases/download/v0.11.0/SHA256SUMS.txt) |
 | [v0.10.0](https://github.com/chris-lv/StockTrade/releases/tag/v0.10.0) | [下载 DMG](https://github.com/chris-lv/StockTrade/releases/download/v0.10.0/StockTrade-0.10.0-macOS-arm64.dmg) | [下载 ZIP](https://github.com/chris-lv/StockTrade/releases/download/v0.10.0/StockTrade-0.10.0-Windows-x64.zip) | [SHA256SUMS.txt](https://github.com/chris-lv/StockTrade/releases/download/v0.10.0/SHA256SUMS.txt) |
@@ -28,7 +29,7 @@ StockTrade 把行情、自选、持仓和交易日简报放在一个桌面窗口
 
 桌面包未使用开发者证书签名，Mac 版也未经过 Apple 公证。系统可能提示无法验证开发者。请确认下载来源，并核对文件的 SHA-256 校验值。校验不一致时请勿运行。
 
-在下载目录中，macOS 可执行 `shasum -a 256 StockTrade-0.12.0-macOS-arm64.dmg`，Windows PowerShell 可执行 `Get-FileHash .\StockTrade-0.12.0-Windows-x64.zip -Algorithm SHA256`。将结果与对应版本校验文件中的同名记录比较。
+在下载目录中，macOS 可执行 `shasum -a 256 StockTrade-0.12.1-macOS-arm64.dmg`，Windows PowerShell 可执行 `Get-FileHash .\StockTrade-0.12.1-Windows-x64.zip -Algorithm SHA256`。将结果与对应版本校验文件中的同名记录比较。
 
 ## 从源码启动
 
@@ -58,13 +59,21 @@ python main.py
 3. 在「市场总览」点击「生成简报」，选择简报时段，再点击「生成本地简报」。在「研究简报」查看当时的行情和计算依据，回到首页查看最新计划的复核状态。
 4. 需要测算数量时，在「自选与持仓 → 仓位设置」录入本金和可用资金，再到「偏好设置 → 操作计划」核对风险预算、仓位上限和费用。保存后重新生成计划，历史简报保持原样。
 
+## 分时图
+
+在「市场总览」选择指数，或搜索股票、ETF 后进入「行情详情」。点击图表上方的「分时」，移动鼠标查看同一分钟的价格、相对昨收的涨跌幅、均价和成交量。点击「日 K」或「日线走势」可回到原有日线图。
+
+- **时间**　横轴按北京时间排列，压缩午休，保留 11:30 和 13:00 两个端点。分钟标签采用行情源给出的区间结束时间，晚于快照时间的末点标为「形成中」。缺失分钟留空，旧交易日明确标注日期。
+- **量价**　昨收来自同一交易日的腾讯快照，无法确认时隐藏涨跌幅。分钟量按累计手数相减，09:30 包含开盘撮合量，缺口后的首个增量留空。股票和 ETF 的均价按累计成交额除以累计手数和每手 100 股或份估算，可能有取整误差。指数或缺少成交额的样本不画均价。
+- **刷新**　选中分时时按需获取当前标的。开启交易时段自动刷新后，图表可见时每分钟更新，午休和收盘后各补取一次。手动点击图表刷新按钮也可重试。网络失败时显示带标记的本机行情缓存。分时图仅供查看，公式线仍使用日线，提醒和回测的计算规则保持不变。
+
 ## 图表配色与公式线
 
 在「市场总览」或「行情详情」点击图表右上角的调节按钮，或进入「偏好设置 → 图表与配色」。右侧用当前标的的日线预览。点击「保存设置」后应用到工作台，离开前也可以选择「放弃改动」。
 
 - **涨跌色**　可切换红涨绿跌、绿涨红跌，或点击色块分别选择颜色。K 线、成交量柱、行情涨跌和盈亏同步切换。K 线及柱子比较当日收盘与开盘，报价涨跌幅比较最新价与昨收，方向可能不同。
 - **曲线**　分别设置 MA5、MA10、MA20、策略收益与持有基准。收盘线默认跟随所选区间的涨跌，选择颜色后改用固定色。恢复默认配色会保留自定义公式线。
-- **公式线**　点击示例或「新增公式线」，填写名称、公式、颜色及生效范围。默认只显示在当前证券上，也可以选择所有证券。最多保存 6 条，每条可以单独停用或移除。K 线及价格走势图都用虚线显示，指向某一天可以查看对应数值。
+- **公式线**　点击示例或「新增公式线」，填写名称、公式、颜色及生效范围。默认只显示在当前证券上，也可以选择所有证券。最多保存 6 条，每条可以单独停用或移除。日 K 及日线走势图都用虚线显示，指向某一天可以查看对应数值。
 
 | 想画的线 | 公式 |
 | --- | --- |
@@ -322,6 +331,7 @@ open dist/StockTrade.app
 | [stocktrade_mcp.py](stocktrade_mcp.py) · [test_mcp.py](test_mcp.py) | 外部 AI 的独立只读入口、参数校验和离线回归 |
 | [mcp_access.py](mcp_access.py) · [test_packaged_mcp.py](test_packaged_mcp.py) | 客户端配置、本机自检、行情源检测和安装包验收 |
 | [market.py](market.py) | 行情获取、交易日历和数据时效检查 |
+| [PriceChart.vue](ui/PriceChart.vue) · [IntradayChart.vue](ui/IntradayChart.vue) | 日线、分时价格与分钟成交量 |
 | [chart_formula.py](chart_formula.py) · [PriceChart.vue](ui/PriceChart.vue) | 本地公式校验、按日线计算及图表绘制 |
 | [reports.py](reports.py) | 计划测算、条件复核、模型配置和接口适配 |
 | [brief_review.py](brief_review.py) · [BriefReview.vue](ui/BriefReview.vue) | 本机复盘、观察变化、次日对照和关联简报 |

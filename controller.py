@@ -292,6 +292,37 @@ class Desk(QObject):
         self.chart_rows = chart["rows"]
         self.result.emit("chart",dump(chart))
 
+    def load_intraday(self, raw):
+        code = market.code_of(raw)
+        if code!=self.focus:
+            return
+        key = "intraday."+code
+        cached = self.db.cached(key)
+
+        def show(data):
+            # 日线公式只读 chart_rows，分时和盯盘采样也各自独立。
+            if self.focus==code:
+                self.result.emit("intraday",dump(data))
+
+        def fallback(issue):
+            if cached:
+                show(dict(cached,cached=True,issue=" · ".join(filter(None,(issue,cached.get("issue"))))))
+            else:
+                show(dict(code=code,day="",time="",source="腾讯行情",prev=None,rows=[],issue=issue))
+
+        def ready(data):
+            # 同日不允许旧报价或缺掉已有分钟的响应覆盖较完整的曲线。
+            if cached and not market.prefer_intraday(data,cached):
+                fallback("返回的分时较旧，保留此前快照")
+                return
+            self.db.cache(key,data)
+            show(data)
+
+        if cached:
+            show(dict(cached,cached=True))
+        self.launch(key,lambda:market.intraday(code,self.calendar),ready,
+                    lambda msg:fallback("分时更新失败，显示上次数据" if cached else msg))
+
     @Slot(str,result=str)
     def evaluateLines(self,payload):
         # 草稿预览与正式绘图共用计算，结果不写行情缓存，也不进入模型上下文。
@@ -776,6 +807,7 @@ class Desk(QObject):
                 self.load_chart(self.focus)
             elif action=="refresh":
                 self.refresh()
+                self.result.emit("refreshIntraday","{}")
             elif action=="copyMcp":
                 # 剪贴板只接受本机生成的两种固定配置，网页不能指定可执行文件或任意文本。
                 if v not in ({"format":"json"},{"format":"toml"}):
@@ -792,6 +824,8 @@ class Desk(QObject):
                             lambda result:self.result.emit("mcpCheck",dump(result)))
             elif action=="chart":
                 self.load_chart(v["code"])
+            elif action=="intraday":
+                self.load_intraday(v["code"])
             elif action=="research":
                 self.public_view(v.get("refresh") is True)
             elif action=="publicResearch":
