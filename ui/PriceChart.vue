@@ -4,8 +4,9 @@ import { init, use, type ECharts } from 'echarts/core'
 import { LineChart, CandlestickChart, BarChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, DataZoomComponent, AxisPointerComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import { ChartCandlestick, ChartSpline, RefreshCw, SlidersHorizontal } from 'lucide-vue-next'
-import { chart, selected, labels, price, pct, tone, fmt, working, send, stamp, state, evaluateLines,
+import { RefreshCw, SlidersHorizontal } from 'lucide-vue-next'
+import IntradayChart from './IntradayChart.vue'
+import { chart, selected, labels, price, pct, tone, fmt, working, send, stamp, state, evaluateLines, useIntraday,
   type ChartStyle, type LineResult } from './core'
 use([LineChart,CandlestickChart,BarChart,GridComponent,TooltipComponent,DataZoomComponent,AxisPointerComponent,CanvasRenderer])
 
@@ -13,10 +14,12 @@ const props=defineProps<{preview?:ChartStyle}>()
 const emit=defineEmits<{settings:[],evaluated:[lines:LineResult[]]}>()
 const style=computed(()=>props.preview??state.value!.config.chartStyle)
 const colors=computed(()=>style.value.colors)
-const mode = ref<'line'|'candle'>('candle')
+const mode = ref<'intraday'|'line'|'candle'>('candle')
 const period=ref(60)
 const el=ref<HTMLDivElement>()
 const code=computed(()=>chart.value?.code||'000001.SH')
+const minutes=computed(()=>!props.preview&&mode.value==='intraday')
+const {data,refresh,loading}=useIntraday(code,minutes)
 const rows=computed(()=>chart.value?.rows||[])
 const ma=(count:number)=>rows.value.map((_,i,arr)=>i<count-1?null:
   Number((arr.slice(i-count+1,i+1).reduce((n,r)=>n+r[2],0)/count).toFixed(3)))
@@ -52,7 +55,7 @@ function valueText(n?:number|null){
 let instance:ECharts|undefined
 let observer:ResizeObserver
 function paint(){
-  if(!instance)return
+  if(!instance||minutes.value)return
   const {rise,fall,close}=colors.value
   const data=rows.value.slice(-period.value)
   if(!data.length){instance.clear();return}
@@ -95,7 +98,7 @@ function paint(){
 watch([chart,mode,period,results,()=>JSON.stringify(style.value)],paint,{flush:'post'})
 onMounted(()=>{
   instance=init(el.value!)
-  observer=new ResizeObserver(()=>instance?.resize())
+  observer=new ResizeObserver(()=>{if(!minutes.value)instance?.resize()})
   observer.observe(el.value!)
   paint()
 })
@@ -108,31 +111,34 @@ onBeforeUnmount(()=>{observer?.disconnect();instance?.dispose()})
       <div class="row">
         <h2>{{ selected?.name||labels[code]||code }}</h2>
         <span class="muted numeric">{{ code }}</span>
-        <button v-if="!preview" class="icon" title="更新日线" @click="send('chart',{code})"><RefreshCw :class="{spin:working('chart.'+code)}" :size="14"/></button>
+        <button v-if="minutes" class="icon" title="更新分时" aria-label="更新分时" :disabled="loading" @click="refresh()"><RefreshCw :class="{spin:loading}" :size="14"/></button>
+        <button v-else-if="!preview" class="icon" title="更新日线" aria-label="更新日线" @click="send('chart',{code})"><RefreshCw :class="{spin:working('chart.'+code)}" :size="14"/></button>
         <span v-else class="badge">预览</span>
       </div>
-      <div class="row gap">
-        <div v-if="!preview" class="segment"><button v-for="n in [20,60,120,180]" :key="n" :class="{active:period===n}" @click="period=n">{{ n }}日</button></div>
-        <div class="segment">
-          <button title="日 K 线" :class="{active:mode==='candle'}" @click="mode='candle'"><ChartCandlestick :size="16"/></button>
-          <button title="价格走势" :class="{active:mode==='line'}" @click="mode='line'"><ChartSpline :size="16"/></button>
+      <div class="row gap wrap">
+        <div v-if="!preview&&!minutes" class="segment"><button v-for="n in [20,60,120,180]" :key="n" :class="{active:period===n}" @click="period=n">{{ n }}日</button></div>
+        <div class="segment" role="group" aria-label="图表类型">
+          <button v-if="!preview" title="分时" :aria-pressed="minutes" :class="{active:minutes}" @click="mode='intraday'">分时</button>
+          <button title="日 K 线" :aria-pressed="mode==='candle'" :class="{active:mode==='candle'}" @click="mode='candle'">日 K</button>
+          <button title="价格走势" :aria-pressed="mode==='line'" :class="{active:mode==='line'}" @click="mode='line'">日线走势</button>
         </div>
         <button v-if="!preview" class="icon" title="图表配色与公式线" aria-label="图表配色与公式线" @click="emit('settings')"><SlidersHorizontal :size="16"/></button>
       </div>
     </div>
-    <div class="row legends wrap">
+    <IntradayChart v-if="minutes" :data="data" :loading="loading" :appearance="style"/>
+    <div v-show="!minutes" class="row legends wrap">
       <b :class="tone(selected?.pct)">{{ price(selected?.price) }}　{{ pct(selected?.pct) }}</b>
       <span v-for="(d,i) in curves" :key="i" :style="{color:d.color}">{{d.custom?'┄ ':''}}{{d.name}}　{{valueText(d.values.at(-1))}}</span>
     </div>
-    <div class="chart">
+    <div v-show="!minutes" class="chart">
       <div ref="el" class="canvas"></div>
       <div class="over" v-if="!rows.length">{{ working('chart.'+code)?'正在读取日线…':preview?'请先在行情详情加载日线':'暂无日线，可点击刷新重试' }}</div>
     </div>
-    <div class="between tiny muted wrap" v-if="rows.length">
+    <div class="between tiny muted wrap" v-if="!minutes&&rows.length">
       <span>{{chart?.source||'腾讯行情'}} · {{chart?.cached?'缓存 · ':''}}{{chart?.mode}}日线　{{rows.at(-1)?.[0]}}
         {{rows.at(-1)?.[0]===chart?.time.slice(0,10) && (chart?.time.slice(11,16)||'')<'15:00'?'（获取时未收盘）':''}}</span>
       <span>获取于 {{ stamp(chart?.time) }}</span>
     </div>
-    <p class="tiny warn" v-if="chart?.issue">{{chart.issue}}</p>
+    <p class="tiny warn" v-if="!minutes&&chart?.issue">{{chart.issue}}</p>
   </article>
 </template>
