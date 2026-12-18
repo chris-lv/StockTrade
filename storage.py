@@ -124,6 +124,21 @@ class Store:
         return [json.loads(r[0]) for r in self.user.execute(
             "SELECT data FROM prefs WHERE id LIKE 'portfolio.entry.%' ORDER BY rowid DESC LIMIT 30")]
 
+    def ledger(self, after=0):
+        # 成交日允许补录，余额和估值之间的流水边界必须按写入顺序确定。
+        return [json.loads(r[0]) for r in self.user.execute(
+            "SELECT data FROM prefs WHERE id GLOB 'portfolio.entry.*' AND rowid>? ORDER BY rowid",
+            (after,))]
+
+    def valuations(self):
+        return [json.loads(r[0]) for r in self.user.execute(
+            "SELECT data FROM prefs WHERE id GLOB 'portfolio.equity.*' ORDER BY id")]
+
+    def last_valuation(self):
+        row = self.user.execute("""SELECT rowid,data FROM prefs
+            WHERE id GLOB 'portfolio.equity.*' ORDER BY id DESC LIMIT 1""").fetchone()
+        return (row[0],json.loads(row[1])) if row else (0,None)
+
     def bought_today(self, day):
         # 仅能识别已手动记录的当日买入，不能推断券商的实际可卖数。
         bought = {}
@@ -308,6 +323,9 @@ class Store:
                 (code,quote["name"],int(size),cost,above,below,loss,group,
                  quote["price"] if valid else None, quote["time"] if valid else None))
             if not old or (size,cost) != (old["shares"],old["cost"]):
+                if size or (old and old["shares"]):
+                    # 直接改仓没有对应现金流水。下一次估值从新的基线开始。
+                    self._put_setting("portfolio.positionRevision",at.isoformat())
                 key = "sellable."+str(at.date())
                 limits = self.setting(key,{})
                 if code in limits and old and int(size)!=old["shares"]:

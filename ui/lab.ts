@@ -58,7 +58,11 @@ export type BriefReview = {
 type Paper = {initial:number,cash:number,assets:number|null,revision:number,realized:number,
   positions:{code:string,qty:number,free:number,value:number|null,cost:number,quote:string,source:string}[],
   history:{code:string,created:string,price:number,qty:number,side:string,fees:number,net:number,realized:number|null}[]}
+type Comparison = {issue:string}|{start:string,end:string,count:number,rows:{
+  kind:'ma'|'breakout'|'hold',value:number,drawdown:number,excess?:number,fees?:number,trades?:number,wins?:number,exits?:number
+}[]}
 type Test = {args:{kind:string,code:string,initial:number,fast:number,slow:number,slip:number},fees:number,mode:string,
+  comparison?:Comparison,
   source:string,warmup:number,exits:number,wins:number,cached:boolean,size:number,skipped:number,drawdown:number,commission:number,minimum:number,
   curve:{day:string,value:number,base:number}[],
   trades:{signal:string,day:string,side:string,qty:number,price:number,fees:number,profit:number|null}[]}

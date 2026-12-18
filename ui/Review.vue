@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,onMounted,ref,watch} from 'vue'
 import {RefreshCw,ArrowRight,FlaskConical,Wallet,Play,History} from 'lucide-vue-next'
-import {state as st,send,working,fmt,money,pct,price,ratio,tone,stamp,signedMoney} from './core'
+import {state as st,send,working,money,pct,price,ratio,tone,stamp,signed,signedMoney} from './core'
 import {review,paper,backtest as result,backtestIssue,type Sample} from './lab'
 import LinePlot from './LinePlot.vue'
 const props=defineProps<{initial:string}>()
@@ -23,6 +23,8 @@ const summary=computed(()=>{
   return {total:eligible.length,rates:[measure(1),measure(5)]}
 })
 const last=computed(()=>result.value?.curve.at(-1))
+const comparison=computed(()=>result.value?.comparison)
+const strategyNames={ma:'双均线',breakout:'区间突破',hold:'买入持有'}
 function runTest(){
   if(working('backtest'))return
   // 新请求被日线校验拦截时，不保留上一次的收益曲线。
@@ -139,6 +141,7 @@ onMounted(()=>send('review'))
      </div>
      <div class="between wrap"><p>{{options.kind==='ma'?'短期均价高于长期均价时持有，否则空仓。':'收盘突破此前长窗口最高价买入，跌破此前短窗口最低价卖出。'}}<br>收盘判断，次日开盘模拟成交。滑点模拟成交价向不利方向偏移。</p>
        <button type="submit" class="primary" :disabled="working('backtest')"><Play :size="15"/>{{working('backtest')?'回测中…':'运行回测'}}</button></div>
+     <p>同时对照双均线、区间突破和买入持有，所选策略另显示收益曲线与成交明细。</p>
    </form>
    <div class="tip warn" v-if="backtestIssue" role="alert">回测未运行 · {{backtestIssue}}</div>
    <template v-if="result&&last">
@@ -157,6 +160,24 @@ onMounted(()=>send('review'))
        <LinePlot :values="result.curve.map(x=>x.value)" :base="result.curve.map(x=>x.base)" :days="result.curve.map(x=>x.day)" label="策略与持有涨跌对比"/>
        <div class="between wrap small"><span>{{result.curve[0].day}}</span><div class="row"><b style="color:var(--strategy-line)">━ 策略</b><span style="color:var(--benchmark-line)">━ 持有（不计成本）</span></div><span>{{last.day}}</span></div>
        <p>本金 {{money(result.args.initial)}} 元 · 双向滑点各万分之 {{result.args.slip}} · 佣金万分之 {{result.commission}}，最低 {{result.minimum}} 元 · 高开 ≥ 9.8% 暂缓买入，低开 ≥ 9.8% 暂缓卖出，跳过 {{result.skipped}} 次。期末 {{result.size}} 股按收盘估值，未强制平仓。回撤按每日收盘权益距此前最高值的降幅计算。</p>
+     </section>
+     <section v-if="comparison" class="panel stack tight lift">
+       <div class="between wrap"><h2>策略对照 · {{result.args.code}}</h2>
+         <span v-if="'count' in comparison" class="badge">{{comparison.start}} 至 {{comparison.end}} · 共同样本 {{comparison.count}} 日</span>
+       </div>
+       <p v-if="'issue' in comparison" class="tip warn" role="status">暂无对照 · {{comparison.issue}}</p>
+       <template v-else>
+         <p v-if="comparison.count!==result.curve.length" class="tip warn">突破信号需要更长的预热期。下表从共同起点以相同本金重新回测，区间比上图短。</p>
+         <div class="lab-scroll"><table aria-label="同区间策略对照">
+           <thead><tr><th>策略</th><th>区间收益</th><th>超额（百分点）</th><th>最大回撤</th><th>费用（元）</th><th>成交笔数</th><th>盈利 / 平仓</th></tr></thead>
+           <tbody><tr v-for="r in comparison.rows" :key="r.kind" :class="{picked:r.kind===result.args.kind}">
+             <td><b>{{strategyNames[r.kind]}}</b></td><td :class="tone(r.value)">{{pct(r.value)}}</td>
+             <td :class="tone(r.excess)">{{signed(r.excess)}}</td><td>{{ratio(r.drawdown)}}</td>
+             <td>{{money(r.fees)}}</td><td>{{r.trades??'—'}}</td><td>{{r.exits==null?'—':r.wins+' / '+r.exits}}</td>
+           </tr></tbody>
+         </table></div>
+         <p>两种策略共用 {{result.args.fast}} / {{result.args.slow}} 日窗口、本金、滑点与费率。超额是策略收益率减去持有涨跌幅。持有按首日开盘至末日收盘计算，不计费用、滑点和整手限制。</p>
+       </template>
      </section>
      <section class="panel stack tight"><h2>模拟成交明细</h2>
        <div class="lab-scroll" v-if="result.trades.length"><table><thead><tr><th>信号日</th><th>成交日</th><th>方向</th><th>成交价</th><th>股数</th><th>费用</th><th>单轮盈亏</th></tr></thead>

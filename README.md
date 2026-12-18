@@ -4,7 +4,7 @@
 
 StockTrade 把行情、自选、持仓和交易日简报放在一个桌面窗口里。账户数据保存在本机 SQLite 数据库中，无需部署服务端。行情查询需要联网，生成本地简报无需 API Key。
 
-**v0.11.0** 新增「研究简报 → [计划复盘](#计划复盘)」。从盘后简报回到盘前计划，核对当时的报价、盘中条件变化、提醒记录和次日表现。复盘明细保留在本机，外部 AI 仍可使用五项 [MCP 只读工具](#接入和停用)。
+**v0.12.0** 在「自选与持仓」新增[资金曲线与交易复盘](#资金曲线与交易复盘)，把转账、交易费用和投资盈亏分开看。「[策略验证](#策略验证) → 策略回测」可在相同日期对照双均线、区间突破和买入持有。个人复盘数据只存本机，外部 AI 仍可使用五项 [MCP 只读工具](#接入和停用)。
 
 > 应用不连接券商，也不会下单。价格区间、数量和止盈止损线是根据行情快照与个人参数计算的参考值。数据可能延迟，实际资金、持仓和可卖数量请以券商记录为准。
 
@@ -14,6 +14,7 @@ StockTrade 把行情、自选、持仓和交易日简报放在一个桌面窗口
 
 | 版本 | macOS · Apple Silicon | Windows · x64 | 文件校验 |
 | --- | --- | --- | --- |
+| [v0.12.0](https://github.com/chris-lv/StockTrade/releases/tag/v0.12.0) | [下载 DMG](https://github.com/chris-lv/StockTrade/releases/download/v0.12.0/StockTrade-0.12.0-macOS-arm64.dmg) | [下载 ZIP](https://github.com/chris-lv/StockTrade/releases/download/v0.12.0/StockTrade-0.12.0-Windows-x64.zip) | [SHA256SUMS.txt](https://github.com/chris-lv/StockTrade/releases/download/v0.12.0/SHA256SUMS.txt) |
 | [v0.11.0](https://github.com/chris-lv/StockTrade/releases/tag/v0.11.0) | [下载 DMG](https://github.com/chris-lv/StockTrade/releases/download/v0.11.0/StockTrade-0.11.0-macOS-arm64.dmg) | [下载 ZIP](https://github.com/chris-lv/StockTrade/releases/download/v0.11.0/StockTrade-0.11.0-Windows-x64.zip) | [SHA256SUMS.txt](https://github.com/chris-lv/StockTrade/releases/download/v0.11.0/SHA256SUMS.txt) |
 | [v0.10.0](https://github.com/chris-lv/StockTrade/releases/tag/v0.10.0) | [下载 DMG](https://github.com/chris-lv/StockTrade/releases/download/v0.10.0/StockTrade-0.10.0-macOS-arm64.dmg) | [下载 ZIP](https://github.com/chris-lv/StockTrade/releases/download/v0.10.0/StockTrade-0.10.0-Windows-x64.zip) | [SHA256SUMS.txt](https://github.com/chris-lv/StockTrade/releases/download/v0.10.0/SHA256SUMS.txt) |
 | [v0.9.1](https://github.com/chris-lv/StockTrade/releases/tag/v0.9.1) | [下载 DMG](https://github.com/chris-lv/StockTrade/releases/download/v0.9.1/StockTrade-0.9.1-macOS-arm64.dmg) | [下载 ZIP](https://github.com/chris-lv/StockTrade/releases/download/v0.9.1/StockTrade-0.9.1-Windows-x64.zip) | [SHA256SUMS.txt](https://github.com/chris-lv/StockTrade/releases/download/v0.9.1/SHA256SUMS.txt) |
@@ -27,7 +28,7 @@ StockTrade 把行情、自选、持仓和交易日简报放在一个桌面窗口
 
 桌面包未使用开发者证书签名，Mac 版也未经过 Apple 公证。系统可能提示无法验证开发者。请确认下载来源，并核对文件的 SHA-256 校验值。校验不一致时请勿运行。
 
-在下载目录中，macOS 可执行 `shasum -a 256 StockTrade-0.11.0-macOS-arm64.dmg`，Windows PowerShell 可执行 `Get-FileHash .\StockTrade-0.11.0-Windows-x64.zip -Algorithm SHA256`。将结果与对应版本校验文件中的同名记录比较。
+在下载目录中，macOS 可执行 `shasum -a 256 StockTrade-0.12.0-macOS-arm64.dmg`，Windows PowerShell 可执行 `Get-FileHash .\StockTrade-0.12.0-Windows-x64.zip -Algorithm SHA256`。将结果与对应版本校验文件中的同名记录比较。
 
 ## 从源码启动
 
@@ -90,6 +91,16 @@ python main.py
 | 券商可卖数与估算不同 | 持仓行的「可卖 → 校准」 | 只对当天有效，填 0 表示无可卖量，留空恢复自动估算 |
 
 **避免重复记账。** 如果初始余额和持仓已经包含今天的一笔成交，直接核对快照即可。再次录入这笔成交会让持仓和现金重复变动。
+
+### 资金曲线与交易复盘
+
+打开「自选与持仓 → 资金曲线与交易复盘」，可在总资产和扣除转账后的盈亏之间切换。指向曲线上的估值点可查看当时的金额和来源。至少两个同区间估值点才能显示曲线。
+
+- **按持仓估算**　保存仓位设置、确认记账、交易日收盘后刷新行情时尝试记录，也可点击「记录当前估值」。有持仓时，所有持仓都须有本次运行期间取得的当日有效、午收或收盘报价。关闭应用、缺价或只有旧缓存时不补算，不用复权日线倒推历史资产。
+- **手填券商快照**　保存仓位设置或确认成交后的全账户市值时记录。单独转账并未重新核对市值，计入下一次估值。若只修改手填市值并同步调整总资产，差额会计入盈亏，请先核对金额。
+- **区间盈亏**　期末总资产减去期初总资产，再减去期间净转入。例如从 10,000 元转入 2,000 元再转出 3,000 元，期末为 9,000 元，盈亏为零。每两个估值点之间按期初转入、期末转出近似计算收益率，再逐段复合。最大回撤取累计收益曲线从历史高点到后续低点的最大跌幅，仅反映实际记录的时点。
+- **分段查看**　切换估值方式、直接改仓、校准本金或现金、跨日补录影响上次估值的流水、资产归零后重新投入时会另起区间。可切换到旧区间查看。横轴按采样顺序排列，点间距不代表自然日数。
+- **交易复盘**　按记账时间倒序列出本机全部已确认流水，同时保留实际发生日。转入、转出、成交费用和卖出已实现盈亏按全部流水汇总，不随曲线区间或明细筛选变化。买入费已计入成本，卖出费已从回款扣除。部分卖出按移动加权成本估算已实现盈亏，剩余持仓的浮动盈亏仍影响总资产。模拟交易独立记账。
 
 ## 定时简报与盯盘
 
@@ -170,6 +181,7 @@ python main.py
 - **统计口径**　从提醒或模型返回后的下一个交易日开盘起算，分别比较第 1 和第 5 个交易日收盘。看多遇涨、看空遇跌为命中，持平未中。日线缺失、日历未确认或未到期的记录排除在对应分母外。涨跌按标的原方向计算，不含交易费用。方向命中率不能代表实际盈亏。
 - **模拟交易**　设置独立本金，手填沪深主板股票、假设价格和整百股数量。当日买入按本机日期隔日解锁。支持部分卖出，按平均成本核算。点击「刷新模拟估值」获取模拟持仓快照。该账本独立于真实持仓，未模拟实际撮合。
 - **策略回测**　从候选榜、诊断页或验证页选择主板股票，设置双均线或区间突破、长短窗口、本金、区间和滑点。以较差成交价格模拟滑点。只用前一交易日及更早的数据发出信号，按下一日开盘模拟成交。高开至少 9.8% 时暂缓买入，低开至少 9.8% 时暂缓卖出。这是简化的跳空过滤。结果包含收盘权益回撤、持有涨跌对照、费用及成交明细。
+- **策略对照**　复用本次回测的日线，按两种策略都能覆盖的日期，从同一本金重新计算。区间突破比双均线多需一天预热，共同区间可能比单策略曲线短。少于 20 个共同交易日或多出的预热日缺失时，保留可用的单策略结果并说明原因。持有基准从首日开盘到末日收盘，不计费用、整手限制或滑点。超额以百分点表示。
 - **数据检查**　回测只使用单一来源的已收盘日线，连同首个信号前的均线或突破窗口一起核对。交易日缺失、日历未知或最后一个收盘日尚未更新时暂停计算。遇到缺口请核对停牌情况，刷新日线或缩短区间。周末和确认休市的日期不计为缺口。
 - **费用和局限**　模拟与回测沿用操作计划的佣金与最低收费，示例另计双向十万分之一和卖出万分之五。预热后按实际可用长度计算。前复权价格用于历史可比，可能与当时可成交价格不同。未模拟排队、真实分红到账或逐笔成交。期末持股按收盘估值，未强制卖出。
 - **AI 留档**　查看模型、输入问题、样本日期和判断依据。无法校验的研究回复保留原文，不从自然语言猜测方向。可在「偏好设置 → AI 服务」开启「追踪简报方向」，在同一次 AI 简报请求中附带最多 3 只公开样本，可能增加模型用量。默认关闭。
@@ -182,7 +194,7 @@ python main.py
 | 时效与缓存 | 以北京时间显示报价时间。连续竞价时超过 60 秒标为延迟，午休和收盘后单独核对收盘时间。刷新失败时保留已有数据，缓存和延迟报价不触发实时提醒。 |
 | 分钟与筛选 | 腾讯行情提供分钟数据，BaoStock 提供盘后日线池、行业分类及交易日历。行情请求会携带证券代码。 |
 | 资讯与研究 | 新浪财经和东方财富提供公开标题，查询个股公告会携带证券代码。免费数据源可能延迟、限流或更改接口。失败时留意缓存时间。 |
-| 账户与简报 | `stocktrade.db` 保存自选、持仓、资金、设置、提醒、简报、AI 留档、到期结果和独立模拟账本。`market.db` 保存可重新获取的行情与资讯缓存。 |
+| 账户与简报 | `stocktrade.db` 保存自选、持仓、资金、估值点、设置、提醒、简报、AI 留档、到期结果和独立模拟账本。`market.db` 保存可重新获取的行情与资讯缓存。 |
 | 备份 | 在「偏好设置 → 行情与数据」查看实际数据目录，手动备份或开启每日自动备份。个人数据库备份保存在 `backups/`，包含账户信息，请妥善保管。 |
 
 ### 可选的 AI 解读
@@ -315,6 +327,7 @@ open dist/StockTrade.app
 | [brief_review.py](brief_review.py) · [BriefReview.vue](ui/BriefReview.vue) | 本机复盘、观察变化、次日对照和关联简报 |
 | [research.py](research.py) | 公开资讯、评分、行业轮动、诊断和结构化研究判断 |
 | [public_research.py](public_research.py) | 公开候选评分、行业比较及分项变化 |
-| [strategy.py](strategy.py) | 方向追踪、模拟账本和历史回测 |
+| [strategy.py](strategy.py) · [strategy_compare.py](strategy_compare.py) | 方向追踪、模拟账本、历史回测与策略对照 |
+| [performance.py](performance.py) · [Performance.vue](ui/Performance.vue) | 本机估值、转账与收益分段、交易复盘 |
 | [storage.py](storage.py) | SQLite 持久化、变动记账和备份 |
 | [ui/](ui/) · [StockTrade.spec](StockTrade.spec) | Vue 3、TypeScript、ECharts 界面与桌面打包配置 |
